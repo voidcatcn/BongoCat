@@ -7,8 +7,8 @@ fn main() {
         resource.set_icon("assets/icons/bongocat-wave.ico");
         resource.set("ProductName", "BongoCat");
         resource.set("FileDescription", "BongoCat desktop pet");
-        resource.set("ProductVersion", "0.1.0");
-        resource.set("FileVersion", "0.1.0");
+        resource.set("ProductVersion", "0.1.1");
+        resource.set("FileVersion", "0.1.1");
         resource.compile().expect("embed BongoCat Windows icon");
     }
 }
