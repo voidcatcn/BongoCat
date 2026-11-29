@@ -403,6 +403,7 @@ pub struct SettingsWindow {
     import_status: Option<String>,
     system_status: Option<String>,
     legacy_available: bool,
+    icon: rune::Pixels,
 }
 
 impl SettingsWindow {
@@ -418,10 +419,20 @@ impl SettingsWindow {
             import_status: None,
             system_status: None,
             legacy_available: crate::legacy_migration::detect().is_some(),
+            icon: rendered_icon_pixels(),
         }
     }
 }
 
+fn rendered_icon_pixels() -> rune::Pixels {
+    let icon = image::load_from_memory(include_bytes!("../assets/icons/bongocat-wave-128.png"))
+        .expect("embedded BongoCat icon must decode")
+        .into_rgba8();
+    let pixels = rune::Pixels::new();
+    let (width, height) = icon.dimensions();
+    pixels.set(width, height, icon.into_raw());
+    pixels
+}
 fn settings_panic_init() -> SettingsWindow {
     panic!("SettingsWindow is supplied by WindowSpec::state")
 }
@@ -793,7 +804,10 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
                         .radius(14.0)
                         .fill(accent.alpha(0.16))
                         .center()
-                        .child(text("ฅ").font(AppText::hero()).color(accent)),
+                        .child(
+                            el().size(36.0, 36.0)
+                                .pixels_fit(&state.icon, SurfaceFit::Fill),
+                        ),
                 )
                 .child(
                     col()
@@ -1548,12 +1562,3 @@ pub fn build_windows(
 }
 
 type SettingsWindowState = SettingsWindow;
-
-// Local text-style helper so the app title can stay visually stronger than token presets.
-struct AppText;
-
-impl AppText {
-    fn hero() -> TextStyle {
-        TextStyle::new(18.0, 600.0)
-    }
-}

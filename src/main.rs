@@ -4,6 +4,7 @@
 mod app;
 mod autostart;
 mod config;
+mod icon;
 mod importer;
 mod input;
 mod key_images;
@@ -19,6 +20,15 @@ use config::Settings;
 use shared::Shared;
 
 fn main() {
+    if let Some(output) = icon_output_argument() {
+        if let Err(error) = icon::generate_icon_assets(&output) {
+            eprintln!("生成 BongoCat 图标失败: {error:#}");
+            std::process::exit(1);
+        }
+        println!("BongoCat 图标已渲染到 {}", output.display());
+        return;
+    }
+
     let start_hidden = std::env::args_os().any(|arg| arg == "--autostart");
     let had_settings = config::config_path().exists();
     let mut settings = Settings::load();
@@ -54,4 +64,14 @@ fn main() {
             });
         vec![pet.boxed(), settings.boxed()]
     });
+}
+
+fn icon_output_argument() -> Option<std::path::PathBuf> {
+    let mut args = std::env::args_os();
+    while let Some(argument) = args.next() {
+        if argument == "--render-icon" {
+            return args.next().map(std::path::PathBuf::from);
+        }
+    }
+    None
 }

@@ -564,6 +564,24 @@ impl CatRenderer {
         state: &VisualState,
         overlays: &[KeyOverlay],
     ) -> Result<Vec<u8>> {
+        self.render_internal(width, height, elapsed, dt, state, overlays, false)
+    }
+
+    pub fn render_icon(&mut self, width: u32, height: u32, state: &VisualState) -> Result<Vec<u8>> {
+        self.render_internal(width, height, 0.0, 0.0, state, &[], true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_internal(
+        &mut self,
+        width: u32,
+        height: u32,
+        elapsed: f32,
+        dt: f32,
+        state: &VisualState,
+        overlays: &[KeyOverlay],
+        icon_only: bool,
+    ) -> Result<Vec<u8>> {
         self.canvas.resize(width, height);
         self.canvas.clear();
 
@@ -610,11 +628,16 @@ impl CatRenderer {
             &bundle.textures,
             &evaluation,
             &bundle.rig,
+            icon_only,
         );
         collector.draw(&bundle.model.puppet);
         let (background_parts, foreground_parts) = collector.finish();
 
-        if split_background {
+        if icon_only {
+            let mut parts = background_parts;
+            parts.extend(foreground_parts);
+            self.canvas.draw_parts(parts, &bundle.textures);
+        } else if split_background {
             self.canvas.draw_parts(background_parts, &bundle.textures);
             self.canvas.draw_bitmap(background);
             self.canvas.draw_parts(foreground_parts, &bundle.textures);
@@ -625,12 +648,14 @@ impl CatRenderer {
             self.canvas.draw_parts(parts, &bundle.textures);
         }
 
-        for overlay in overlays {
-            if state.scene == SceneKind::Standard && overlay.side == KeySide::Right {
-                continue;
-            }
-            if let Some(bitmap) = key_images.get(overlay) {
-                self.canvas.draw_bitmap(bitmap);
+        if !icon_only {
+            for overlay in overlays {
+                if state.scene == SceneKind::Standard && overlay.side == KeySide::Right {
+                    continue;
+                }
+                if let Some(bitmap) = key_images.get(overlay) {
+                    self.canvas.draw_bitmap(bitmap);
+                }
             }
         }
         Ok(self.canvas.to_bgra(state.opacity, state.flip_vertical))
@@ -778,6 +803,7 @@ struct Collector<'a> {
     source_dirty: Cell<bool>,
     masked: Cell<bool>,
     order: Cell<usize>,
+    icon_only: bool,
 }
 
 impl<'a> Collector<'a> {
@@ -788,6 +814,7 @@ impl<'a> Collector<'a> {
         textures: &'a [Bitmap],
         evaluation: &'a Evaluation,
         rig: &'a Rig,
+        icon_only: bool,
     ) -> Self {
         Self {
             width,
@@ -804,6 +831,7 @@ impl<'a> Collector<'a> {
             source_dirty: Cell::new(false),
             masked: Cell::new(false),
             order: Cell::new(0),
+            icon_only,
         }
     }
 
@@ -888,7 +916,11 @@ impl<'a> Collector<'a> {
 
 impl InoxRenderer for Collector<'_> {
     fn on_begin_masks(&self, masks: &Masks) {
-        let initial = if masks.has_masks() { 0.0 } else { 1.0 };
+        let initial = if !self.icon_only && masks.has_masks() {
+            0.0
+        } else {
+            1.0
+        };
         self.mask_accum
             .borrow_mut()
             .resize((self.width * self.height) as usize, initial);
@@ -927,6 +959,20 @@ impl InoxRenderer for Collector<'_> {
         _id: InoxNodeUuid,
     ) {
         let texture_id = components.texture.tex_albedo.raw();
+        if self.icon_only && as_mask {
+            return;
+        }
+        if self.icon_only
+            && self.rig.part(texture_id).is_some_and(|part| {
+                part.name.starts_with("ArtMesh")
+                    || matches!(
+                        part.name.as_str(),
+                        "bg" | "table" | "table2" | "mouse" | "mouse_left" | "mouse_right"
+                    )
+            })
+        {
+            return;
+        }
         let Some(texture) = self.textures.get(texture_id) else {
             return;
         };

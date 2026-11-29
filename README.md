@@ -22,6 +22,7 @@
 - 设置页自动跟随系统浅色 / 深色主题。
 - 支持系统托盘菜单和开机自启动；登录启动时只显示猫咪，设置页保持隐藏。
 - 支持从上一代 BongoCat 自动或手动迁移设置、位置、翻转状态和当前模型。
+- 应用、窗口与托盘图标由现有 Inox2D 模型渲染为挥手姿态，不使用手绘图标。
 - 支持导入自定义 `.inp`，以及上一代 Live2D `.moc3` / `.model3.json` 模型包。
 - 导入上一代模型时，会一并复制 `resources/left-keys`、`resources/right-keys` 按键图层。
 
@@ -121,7 +122,8 @@ resources/right-keys/*.png
 - `src/app.rs`：Rune 多窗口、设置页、拖动、淡出、待机隐藏、镜像和模型导入状态。
 - `src/input.rs`：`rdev` 全局键鼠监听、`gilrs` 手柄轮询、设备开关、快捷键和死区。
 - `src/shared.rs`：跨线程设置、按住按键集合、活动时间、窗口显隐与退出请求。
-- `src/tray.rs`：Rune 系统托盘菜单。
+- `src/tray.rs`：Rune 系统托盘菜单和渲染图标。
+- `src/icon.rs`：从 Inox2D 挥手姿态生成 PNG / ICO 图标。
 - `src/autostart.rs`：通过 `auto-launch` 管理登录启动。
 - `src/importer.rs`：自定义模型导入、Live2D → Inox2D 转换和按键图层复制。
 - `src/legacy_migration.rs`：上一代设置、会话与当前模型迁移。
@@ -132,6 +134,9 @@ resources/right-keys/*.png
 - `assets/models/*.inp`：由上一代 `.moc3`、纹理和配置转换得到的 Inox2D 模型。
 - `assets/backgrounds/*.png`：上一代三套模式背景。
 - `assets/key-images/*.png`：上一代键盘和手柄按键爪子图层。
+- `assets/icons/*`：由模型挥手姿态渲染的 PNG / ICO 应用图标。
+
+图标可直接重新渲染：`cargo run --bin bongo-cat -- --render-icon assets/icons`
 
 转换只用于生成仓库内的最终运行资产；`old_models/` 已忽略并从工作区删除，不参与构建，也不会提交。
 

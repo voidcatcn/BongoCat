@@ -165,44 +165,12 @@ mod platform {
     }
 
     fn tray_icon() -> TrayIcon {
-        const SIZE: u32 = 32;
-        let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                let fx = x as f32 + 0.5;
-                let fy = y as f32 + 0.5;
-                let head = (fx - 16.0).powi(2) + (fy - 18.5).powi(2) <= 10.5f32.powi(2);
-                let left_ear = point_in_triangle(fx, fy, (7.0, 8.0), (13.5, 16.0), (8.0, 19.0));
-                let right_ear = point_in_triangle(fx, fy, (25.0, 8.0), (24.0, 19.0), (18.5, 16.0));
-                if !head && !left_ear && !right_ear {
-                    continue;
-                }
-                let index = ((y * SIZE + x) * 4) as usize;
-                let eye = ((fx - 12.0).powi(2) + (fy - 18.0).powi(2) <= 1.4f32.powi(2))
-                    || ((fx - 20.0).powi(2) + (fy - 18.0).powi(2) <= 1.4f32.powi(2));
-                let nose = (fx - 16.0).abs() + (fy - 21.5).abs() * 1.4 <= 1.2;
-                if eye || nose {
-                    pixels[index..index + 4].copy_from_slice(&[48, 39, 46, 255]);
-                } else {
-                    pixels[index..index + 4].copy_from_slice(&[232, 145, 73, 255]);
-                }
-            }
-        }
-        TrayIcon::rgba(SIZE, SIZE, pixels)
+        let icon = image::load_from_memory(include_bytes!("../assets/icons/bongocat-wave-64.png"))
+            .expect("embedded tray icon must decode")
+            .into_rgba8();
+        let (width, height) = icon.dimensions();
+        TrayIcon::rgba(width, height, icon.into_raw())
     }
-
-    fn point_in_triangle(x: f32, y: f32, a: (f32, f32), b: (f32, f32), c: (f32, f32)) -> bool {
-        let sign = |p1: (f32, f32), p2: (f32, f32), p3: (f32, f32)| {
-            (p1.0 - p3.0) * (p2.1 - p3.1) - (p2.0 - p3.0) * (p1.1 - p3.1)
-        };
-        let d1 = sign((x, y), a, b);
-        let d2 = sign((x, y), b, c);
-        let d3 = sign((x, y), c, a);
-        let has_negative = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
-        let has_positive = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
-        !(has_negative && has_positive)
-    }
-
     fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         mutex
             .lock()
