@@ -55,8 +55,9 @@ fn render_wave_icon() -> Result<RgbaImage> {
     let mut renderer = CatRenderer::new()?;
     let state = VisualState {
         scene: SceneKind::Standard,
-        left_paw: 1.0,
-        right_paw: 0.45,
+        left_paw: 0.0,
+        right_paw: 0.0,
+        wave: 1.0,
         flip_vertical: false,
         pointer: Vec2::new(0.12, -0.08),
         left_stick: Vec2::ZERO,
@@ -118,5 +119,15 @@ mod tests {
         assert_eq!(icon.dimensions(), (ICON_SIZE, ICON_SIZE));
         assert_eq!(icon.get_pixel(0, 0)[3], 0);
         assert!(icon.pixels().any(|pixel| pixel[3] > 0));
+        assert!(
+            icon.enumerate_pixels().any(|(x, _, pixel)| {
+                x > ICON_SIZE / 2
+                    && pixel[0] > 180
+                    && pixel[1] < 180
+                    && pixel[2] < 180
+                    && pixel[3] > 0
+            }),
+            "the waving right paw and its pads must stay visible"
+        );
     }
 }

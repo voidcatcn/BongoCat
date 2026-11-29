@@ -49,6 +49,7 @@ pub struct PetWindow {
     revision: u64,
     drag_origin: Option<(i32, i32)>,
     debug_paws: Option<(f32, f32)>,
+    debug_wave: Option<f32>,
     debug_opacity: Option<f32>,
     applied_scale: f32,
     loaded_custom_path: Option<PathBuf>,
@@ -87,6 +88,7 @@ impl PetWindow {
             revision: 0,
             drag_origin: None,
             debug_paws: None,
+            debug_wave: None,
             debug_opacity: None,
             applied_scale: settings.scale,
             loaded_custom_path: settings.custom_model_path,
@@ -305,6 +307,7 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
         scene,
         left_paw,
         right_paw,
+        wave: state.debug_wave.unwrap_or(0.0),
         flip_vertical: state.settings.flip_vertical,
         pointer: state.pointer,
         left_stick: state.left_stick,
@@ -373,7 +376,8 @@ fn pet_drag(state: &mut PetWindow, drag: &mut Drag, _tx: &mut Tx) {
 }
 
 fn pet_scene_wave(state: &mut PetWindow) {
-    state.debug_paws = Some((1.0, 0.45));
+    state.debug_paws = Some((0.0, 0.0));
+    state.debug_wave = Some(1.0);
 }
 
 fn pet_scene_keyboard_left(state: &mut PetWindow) {

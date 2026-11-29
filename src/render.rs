@@ -61,6 +61,7 @@ pub struct VisualState {
     pub scene: SceneKind,
     pub left_paw: f32,
     pub right_paw: f32,
+    pub wave: f32,
     pub flip_vertical: bool,
     pub pointer: Vec2,
     pub left_stick: Vec2,
@@ -669,6 +670,7 @@ fn parameter_overrides(state: &VisualState, elapsed: f32) -> HashMap<String, Vec
     } else {
         1.0
     };
+    values.insert("挥手".to_owned(), Vec2::new(state.wave * 30.0, 0.0));
     values.insert("左眼 开闭".to_owned(), Vec2::new(blink, 0.0));
     values.insert("右眼".to_owned(), Vec2::new(blink, 0.0));
 
@@ -964,7 +966,8 @@ impl InoxRenderer for Collector<'_> {
         }
         if self.icon_only
             && self.rig.part(texture_id).is_some_and(|part| {
-                part.name.starts_with("ArtMesh")
+                (part.name.starts_with("ArtMesh")
+                    && !matches!(part.name.as_str(), "ArtMesh21" | "ArtMesh22"))
                     || matches!(
                         part.name.as_str(),
                         "bg" | "table" | "table2" | "mouse" | "mouse_left" | "mouse_right"
@@ -1118,6 +1121,7 @@ mod tests {
             scene,
             left_paw: 0.0,
             right_paw: 0.0,
+            wave: 0.0,
             flip_vertical: false,
             pointer: Vec2::ZERO,
             left_stick: Vec2::ZERO,
