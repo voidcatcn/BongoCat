@@ -1,0 +1,1559 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
+use std::time::Duration;
+
+use rune::native_surface::{ByteFrame, ColorInfo, Format, Matrix, Transfer};
+use rune::tok::{self, motion, radius, type_};
+use rune::{
+    Align, CloseResponse, Cursor, Cx, Drag, El, NativeSurface, Phase, SurfaceFit, TextStyle, Tx,
+    col, el, row, text,
+};
+
+use crate::autostart;
+use crate::config::{ModelChoice, Settings, models_dir};
+use crate::importer;
+use crate::render::{CatRenderer, SceneKind, VisualState};
+use crate::shared::{InputKind, Shared};
+
+pub const PET_BASE_WIDTH: f32 = 612.0;
+pub const PET_BASE_HEIGHT: f32 = 354.0;
+pub const SETTINGS_WIDTH: f32 = 430.0;
+pub const SETTINGS_HEIGHT: f32 = 700.0;
+
+const APP_TITLE: TextStyle = TextStyle::new(20.0, 650.0);
+const SECTION_TITLE: TextStyle = TextStyle::new(12.0, 600.0);
+
+pub struct PetWindow {
+    shared: Arc<Shared>,
+    surface: NativeSurface,
+    renderer: CatRenderer,
+    settings: Settings,
+    settings_version: u64,
+    opacity: f32,
+    hovered: bool,
+    hover_since: Option<f64>,
+    edit_mode: bool,
+    click_through: Option<bool>,
+    always_on_top: Option<bool>,
+    mirror: Option<bool>,
+    last_left_hits: u32,
+    last_right_hits: u32,
+    left_pulse: PawPulse,
+    right_pulse: PawPulse,
+    pointer: glam::Vec2,
+    left_stick: glam::Vec2,
+    right_stick: glam::Vec2,
+    last_time: Option<f64>,
+    revision: u64,
+    drag_origin: Option<(i32, i32)>,
+    debug_paws: Option<(f32, f32)>,
+    debug_opacity: Option<f32>,
+    applied_scale: f32,
+    loaded_custom_path: Option<PathBuf>,
+}
+
+impl PetWindow {
+    pub fn new(shared: Arc<Shared>) -> anyhow::Result<Self> {
+        let settings = shared.settings();
+        let surface = NativeSurface::new();
+        surface.set_mirrored(settings.mirror);
+        let mut renderer = CatRenderer::new()?;
+        if let Err(error) = renderer.set_custom_model(settings.custom_model_path.as_deref()) {
+            eprintln!("加载自定义模型失败: {error:#}");
+        }
+        Ok(Self {
+            shared,
+            surface,
+            renderer,
+            settings: settings.clone(),
+            settings_version: 0,
+            opacity: 1.0,
+            hovered: false,
+            hover_since: None,
+            edit_mode: false,
+            click_through: None,
+            always_on_top: None,
+            mirror: None,
+            last_left_hits: 0,
+            last_right_hits: 0,
+            left_pulse: PawPulse::default(),
+            right_pulse: PawPulse::default(),
+            pointer: glam::Vec2::ZERO,
+            left_stick: glam::Vec2::ZERO,
+            right_stick: glam::Vec2::ZERO,
+            last_time: None,
+            revision: 0,
+            drag_origin: None,
+            debug_paws: None,
+            debug_opacity: None,
+            applied_scale: settings.scale,
+            loaded_custom_path: settings.custom_model_path,
+        })
+    }
+}
+
+fn pet_panic_init() -> PetWindow {
+    panic!("PetWindow is supplied by WindowSpec::state")
+}
+
+fn pet_view(state: &PetWindow, cx: &mut Cx<PetWindow>) -> El {
+    let theme = tok::theme(cx.system_dark());
+    let surface = el()
+        .key("pet-surface")
+        .w_full()
+        .h_full()
+        .native_surface(&state.surface, SurfaceFit::Fill);
+
+    let mut root = col().key("pet-root").w_full().h_full().child(surface);
+
+    if state.edit_mode {
+        let accent = tok::accent(2, cx.system_dark());
+        root = root
+            .border(2.0, accent)
+            .cursor(Cursor::Grab)
+            .on_drag(pet_drag)
+            .child(
+                row()
+                    .key("move-hint")
+                    .absolute(14.0, 14.0)
+                    .h(30.0)
+                    .px(12.0)
+                    .center_y()
+                    .gap(8.0)
+                    .radius(radius::MD)
+                    .fill(theme.card)
+                    .border(1.0, theme.card_border)
+                    .shadow(0.0, 8.0, theme.shadow_soft)
+                    .child(text("拖动猫咪").font(type_::LABEL).color(theme.text))
+                    .child(
+                        text("移动模式已开启")
+                            .font(type_::LABEL)
+                            .color(theme.text_secondary),
+                    ),
+            );
+    }
+
+    root
+}
+
+fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
+    if state.shared.quit_requested() {
+        tx.quit();
+        return false;
+    }
+
+    if state.shared.take_settings_toggle() {
+        state.shared.toggle_settings();
+    }
+
+    let mut ui_changed = false;
+    let edit_mode = state.shared.edit_mode();
+    if state.edit_mode != edit_mode {
+        state.edit_mode = edit_mode;
+        ui_changed = true;
+    }
+
+    let version = state.shared.settings_version();
+    if state.settings_version != version {
+        state.settings = state.shared.settings();
+        state.settings_version = version;
+        if state.loaded_custom_path != state.settings.custom_model_path {
+            if let Err(error) = state
+                .renderer
+                .set_custom_model(state.settings.custom_model_path.as_deref())
+            {
+                eprintln!("加载自定义模型失败: {error:#}");
+            }
+            state.loaded_custom_path = state.settings.custom_model_path.clone();
+        }
+    }
+
+    let has_pet_window = state.shared.pet_window();
+    if let Some(window) = has_pet_window.as_ref() {
+        let click_through = !state.edit_mode;
+        if state.click_through != Some(click_through) {
+            if let Err(error) = window.set_click_through(click_through) {
+                eprintln!("设置鼠标穿透失败: {error}");
+            }
+            state.click_through = Some(click_through);
+        }
+
+        if state.always_on_top != Some(state.settings.always_on_top) {
+            window.set_always_on_top(state.settings.always_on_top);
+            state.always_on_top = Some(state.settings.always_on_top);
+        }
+
+        if (state.applied_scale - state.settings.scale).abs() > 0.001 {
+            window.resize_instant((
+                PET_BASE_WIDTH * state.settings.scale,
+                PET_BASE_HEIGHT * state.settings.scale,
+            ));
+            state.applied_scale = state.settings.scale;
+        }
+    }
+
+    if state.mirror != Some(state.settings.mirror) {
+        state.surface.set_mirrored(state.settings.mirror);
+        state.mirror = Some(state.settings.mirror);
+    }
+
+    let dt = state
+        .last_time
+        .map(|last| (now - last).clamp(0.0, 0.1) as f32)
+        .unwrap_or(0.0);
+    state.last_time = Some(now);
+
+    let mut pointer = glam::Vec2::ZERO;
+    let mut pointer_inside = false;
+    if let (Some(window), Some((mouse_x, mouse_y))) =
+        (has_pet_window.as_ref(), state.shared.mouse_position())
+        && let Some(placement) = window.placement()
+    {
+        let (left, top) = placement.content_position;
+        let width = placement.content_size.0.max(1) as f32;
+        let height = placement.content_size.1.max(1) as f32;
+        pointer = glam::Vec2::new(
+            ((mouse_x - left) as f32 / width * 2.0 - 1.0).clamp(-1.0, 1.0),
+            (1.0 - (mouse_y - top) as f32 / height * 2.0).clamp(-1.0, 1.0),
+        );
+        pointer_inside = mouse_x >= left
+            && mouse_y >= top
+            && mouse_x < left + placement.content_size.0 as i32
+            && mouse_y < top + placement.content_size.1 as i32;
+    }
+
+    if pointer_inside && state.settings.fade_on_hover && !state.edit_mode {
+        state.hover_since.get_or_insert(now);
+    } else {
+        state.hover_since = None;
+    }
+    let hover_delay = state.settings.hover_delay_ms as f64 / 1_000.0;
+    state.hovered = state.settings.fade_on_hover
+        && !state.edit_mode
+        && state
+            .hover_since
+            .is_some_and(|since| now - since >= hover_delay);
+
+    if state.settings.mirror_pointer_x {
+        pointer.x = -pointer.x;
+    }
+    if state.settings.mirror_pointer_y {
+        pointer.y = -pointer.y;
+    }
+
+    let idle_hidden = state.settings.idle_hide
+        && !state.edit_mode
+        && state.shared.idle_seconds() >= state.settings.idle_hide_delay_ms as f32 / 1_000.0;
+    let target_opacity = if idle_hidden {
+        0.0
+    } else {
+        state.settings.opacity
+            * if state.hovered {
+                state.settings.hover_opacity
+            } else {
+                1.0
+            }
+    };
+    let fade_seconds = state.settings.fade_ms as f32 / 1_000.0;
+    let max_step = if fade_seconds > 0.0 {
+        dt / fade_seconds
+    } else {
+        1.0
+    };
+    state.opacity = move_towards(state.opacity, target_opacity, max_step);
+    let (left_hits, right_hits) = state.shared.pulses();
+    let left_delta = left_hits.wrapping_sub(state.last_left_hits);
+    let right_delta = right_hits.wrapping_sub(state.last_right_hits);
+    state.last_left_hits = left_hits;
+    state.last_right_hits = right_hits;
+    if left_delta > 0 {
+        state.left_pulse.kick(now);
+    }
+    if right_delta > 0 {
+        state.right_pulse.kick(now);
+    }
+
+    let left_paw = state
+        .debug_paws
+        .map(|paws| paws.0)
+        .unwrap_or_else(|| state.left_pulse.update(now, dt));
+    let right_paw = state
+        .debug_paws
+        .map(|paws| paws.1)
+        .unwrap_or_else(|| state.right_pulse.update(now, dt));
+
+    let input_kind = state.shared.last_input();
+    let scene = SceneKind::from_choice(state.settings.model_choice, input_kind);
+    let (left_stick, right_stick) = state.shared.gamepad_sticks();
+    let left_target = glam::Vec2::new(left_stick.0, left_stick.1);
+    let right_target = glam::Vec2::new(right_stick.0, right_stick.1);
+    let smoothing = 1.0 - (-dt * 10.0).exp();
+    state.pointer += (pointer - state.pointer) * smoothing;
+    state.left_stick += (left_target - state.left_stick) * smoothing;
+    state.right_stick += (right_target - state.right_stick) * smoothing;
+
+    let opacity = state.debug_opacity.unwrap_or(state.opacity);
+    let scale = tx.scale().clamp(0.5, 2.0) * state.settings.scale;
+    let width = (PET_BASE_WIDTH * scale).round() as u32;
+    let height = (PET_BASE_HEIGHT * scale).round() as u32;
+    let overlays = state
+        .shared
+        .pressed_overlays(state.settings.show_all_pressed_keys);
+    let visual = VisualState {
+        scene,
+        left_paw,
+        right_paw,
+        flip_vertical: state.settings.flip_vertical,
+        pointer: state.pointer,
+        left_stick: state.left_stick,
+        right_stick: state.right_stick,
+        opacity,
+    };
+
+    match state
+        .renderer
+        .render(width, height, now as f32, dt, &visual, &overlays)
+    {
+        Ok(pixels) => {
+            state.revision = state.revision.wrapping_add(1);
+            let frame = ByteFrame {
+                width,
+                height,
+                format: Format::Bgra,
+                color: ColorInfo {
+                    matrix: Matrix::Bt709,
+                    transfer: Transfer::Srgb,
+                },
+                planes: [pixels, Vec::new()],
+            };
+            if let Err(error) = state.surface.push_bytes(frame, state.revision) {
+                eprintln!("提交猫咪帧失败: {error}");
+            }
+        }
+        Err(error) => eprintln!("渲染猫咪失败: {error:#}"),
+    }
+
+    tx.wake_after(Duration::from_secs_f64(1.0 / 30.0));
+    ui_changed
+}
+
+fn pet_drag(state: &mut PetWindow, drag: &mut Drag, _tx: &mut Tx) {
+    if !state.edit_mode {
+        return;
+    }
+    let Some(window) = state.shared.pet_window() else {
+        return;
+    };
+
+    match drag.phase {
+        Phase::Down => {
+            state.drag_origin = window.placement().map(|placement| placement.position);
+        }
+        Phase::Move | Phase::Up => {
+            let Some(origin) = state.drag_origin else {
+                return;
+            };
+            let scale = window.scale().unwrap_or(1.0) as f32;
+            let position = (
+                origin.0 + (drag.dx * scale).round() as i32,
+                origin.1 + (drag.dy * scale).round() as i32,
+            );
+            window.set_position(position);
+
+            if drag.phase == Phase::Up {
+                state.drag_origin = None;
+                state.settings.position = Some(position);
+                state.shared.replace_settings(state.settings.clone());
+                persist_shared(&state.shared);
+            }
+        }
+    }
+}
+
+fn pet_scene_wave(state: &mut PetWindow) {
+    state.debug_paws = Some((1.0, 0.45));
+}
+
+fn pet_scene_keyboard_left(state: &mut PetWindow) {
+    state.shared.set_last_input(InputKind::Keyboard);
+    state.debug_paws = Some((1.0, 0.0));
+}
+
+fn pet_scene_keyboard_right(state: &mut PetWindow) {
+    state.shared.set_last_input(InputKind::Keyboard);
+    state.debug_paws = Some((0.0, 1.0));
+}
+
+fn pet_scene_gamepad(state: &mut PetWindow) {
+    state.shared.set_last_input(InputKind::Gamepad);
+}
+
+fn pet_scene_hover(state: &mut PetWindow) {
+    state.debug_opacity = Some(0.18);
+}
+
+pub struct SettingsWindow {
+    shared: Arc<Shared>,
+    settings: Settings,
+    settings_version: u64,
+    status: InputKind,
+    import_receiver: Option<Receiver<Result<importer::ImportResult, String>>>,
+    import_status: Option<String>,
+    system_status: Option<String>,
+    legacy_available: bool,
+}
+
+impl SettingsWindow {
+    pub fn new(shared: Arc<Shared>) -> Self {
+        let settings = shared.settings();
+        let status = shared.last_input();
+        Self {
+            shared,
+            settings,
+            settings_version: 0,
+            status,
+            import_receiver: None,
+            import_status: None,
+            system_status: None,
+            legacy_available: crate::legacy_migration::detect().is_some(),
+        }
+    }
+}
+
+fn settings_panic_init() -> SettingsWindow {
+    panic!("SettingsWindow is supplied by WindowSpec::state")
+}
+
+fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
+    let dark = cx.system_dark();
+    let theme = tok::theme(dark);
+    let accent = tok::accent(2, dark);
+    let edit_mode = state.shared.edit_mode();
+    let custom_available = state
+        .settings
+        .custom_model_path
+        .as_ref()
+        .is_some_and(|path| path.exists());
+    let custom_status = state.import_status.clone().unwrap_or_else(|| {
+        state
+            .settings
+            .custom_model_name
+            .clone()
+            .unwrap_or_else(|| "支持 .moc3 / .model3.json / .inp".to_owned())
+    });
+
+    let model_card = card(theme)
+        .key("model-card")
+        .child(section_title("模型", theme))
+        .child(
+            row()
+                .key("model-choices")
+                .w_full()
+                .gap(6.0)
+                .child(model_choice_button(
+                    "auto",
+                    "自动",
+                    ModelChoice::Auto,
+                    state.settings.model_choice,
+                    true,
+                    theme,
+                    accent,
+                ))
+                .child(model_choice_button(
+                    "standard",
+                    "标准",
+                    ModelChoice::Standard,
+                    state.settings.model_choice,
+                    true,
+                    theme,
+                    accent,
+                ))
+                .child(model_choice_button(
+                    "keyboard",
+                    "键盘",
+                    ModelChoice::Keyboard,
+                    state.settings.model_choice,
+                    true,
+                    theme,
+                    accent,
+                ))
+                .child(model_choice_button(
+                    "gamepad",
+                    "手柄",
+                    ModelChoice::Gamepad,
+                    state.settings.model_choice,
+                    true,
+                    theme,
+                    accent,
+                ))
+                .child(model_choice_button(
+                    "custom",
+                    "自定义",
+                    ModelChoice::Custom,
+                    state.settings.model_choice,
+                    custom_available,
+                    theme,
+                    accent,
+                )),
+        )
+        .child(
+            row()
+                .key("import-row")
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(
+                    action_button(
+                        "import-model",
+                        "导入模型",
+                        false,
+                        theme,
+                        accent,
+                        start_import,
+                    )
+                    .w(102.0),
+                )
+                .child(
+                    text(custom_status)
+                        .grow(1.0)
+                        .wrap()
+                        .align(Align::End)
+                        .font(type_::LABEL)
+                        .color(theme.text_secondary),
+                ),
+        );
+
+    let behavior_card = card(theme)
+        .key("behavior-card")
+        .child(section_title("行为与外观", theme))
+        .child(toggle_row(
+            "edit-mode",
+            "移动模式",
+            "关闭鼠标穿透，拖动猫咪自由摆放",
+            edit_mode,
+            ToggleField::EditMode,
+            theme,
+            accent,
+        ))
+        .child(slider_row(SliderRow {
+            key: "size-slider",
+            title: "猫咪大小",
+            value_text: format!("{:.0}%", state.settings.scale * 100.0),
+            value: ((state.settings.scale - 0.5) / 1.1).clamp(0.0, 1.0),
+            theme,
+            accent,
+            on_live: set_model_scale,
+            on_commit: persist,
+        }))
+        .child(toggle_row(
+            "mirror",
+            "水平镜像",
+            "将猫咪、桌面和按键反馈一起左右翻转",
+            state.settings.mirror,
+            ToggleField::Mirror,
+            theme,
+            accent,
+        ))
+        .child(toggle_row(
+            "flip-vertical",
+            "垂直翻转",
+            "将猫咪、桌面和按键反馈一起上下翻转",
+            state.settings.flip_vertical,
+            ToggleField::FlipVertical,
+            theme,
+            accent,
+        ))
+        .child(toggle_row(
+            "mirror-pointer-x",
+            "鼠标 X 轴反向",
+            "修正模型不跟随物理左右方向的问题",
+            state.settings.mirror_pointer_x,
+            ToggleField::MirrorPointerX,
+            theme,
+            accent,
+        ))
+        .child(toggle_row(
+            "mirror-pointer-y",
+            "鼠标 Y 轴反向",
+            "修正模型抬头和低头方向相反的问题",
+            state.settings.mirror_pointer_y,
+            ToggleField::MirrorPointerY,
+            theme,
+            accent,
+        ))
+        .child(slider_row(SliderRow {
+            key: "global-opacity-slider",
+            title: "整体不透明度",
+            value_text: format!("{:.0}%", state.settings.opacity * 100.0),
+            value: ((state.settings.opacity - 0.01) / 0.99).clamp(0.0, 1.0),
+            theme,
+            accent,
+            on_live: set_global_opacity,
+            on_commit: persist,
+        }))
+        .child(toggle_row(
+            "always-on-top",
+            "始终置顶",
+            "让猫咪保持在其他窗口上方",
+            state.settings.always_on_top,
+            ToggleField::AlwaysOnTop,
+            theme,
+            accent,
+        ));
+
+    let input_card = card(theme)
+        .key("input-card")
+        .child(section_title("输入反馈", theme))
+        .child(toggle_row(
+            "keyboard-input",
+            "键盘响应",
+            "方向键交给右手，其余键盘图层交给左手",
+            !state.settings.ignore_keyboard,
+            ToggleField::KeyboardInput,
+            theme,
+            accent,
+        ))
+        .child(toggle_row(
+            "pointer-input",
+            "鼠标响应",
+            "允许鼠标按键驱动猫爪，鼠标位置仍可用于悬停",
+            !state.settings.ignore_pointer,
+            ToggleField::PointerInput,
+            theme,
+            accent,
+        ))
+        .child(toggle_row(
+            "gamepad-input",
+            "手柄响应",
+            "允许手柄按键、扳机和摇杆驱动模型",
+            !state.settings.ignore_gamepad,
+            ToggleField::GamepadInput,
+            theme,
+            accent,
+        ))
+        .child(toggle_row(
+            "show-all-keys",
+            "显示全部按住按键",
+            "开启后按按下顺序叠加；关闭时每只手只显示最近按键",
+            state.settings.show_all_pressed_keys,
+            ToggleField::ShowAllKeys,
+            theme,
+            accent,
+        ))
+        .child(slider_row(SliderRow {
+            key: "dead-zone-slider",
+            title: "手柄摇杆死区",
+            value_text: format!("{:.0}%", state.settings.gamepad_dead_zone * 100.0),
+            value: (state.settings.gamepad_dead_zone / 0.9).clamp(0.0, 1.0),
+            theme,
+            accent,
+            on_live: set_gamepad_dead_zone,
+            on_commit: persist,
+        }));
+
+    let fade_card = card(theme)
+        .key("fade-card")
+        .child(section_title("淡出与待机", theme))
+        .child(toggle_row(
+            "fade-enabled",
+            "鼠标悬停时渐隐",
+            "穿透模式下仍会检测鼠标位置",
+            state.settings.fade_on_hover,
+            ToggleField::Fade,
+            theme,
+            accent,
+        ))
+        .child(slider_row(SliderRow {
+            key: "hover-delay-slider",
+            title: "悬停延迟",
+            value_text: format!("{} ms", state.settings.hover_delay_ms),
+            value: state.settings.hover_delay_ms as f32 / 2_000.0,
+            theme,
+            accent,
+            on_live: set_hover_delay,
+            on_commit: persist,
+        }))
+        .child(slider_row(SliderRow {
+            key: "opacity-slider",
+            title: "悬停最低不透明度",
+            value_text: format!("{:.0}%", state.settings.hover_opacity * 100.0),
+            value: state.settings.hover_opacity,
+            theme,
+            accent,
+            on_live: set_hover_opacity,
+            on_commit: persist,
+        }))
+        .child(slider_row(SliderRow {
+            key: "fade-slider",
+            title: "渐隐时长",
+            value_text: format!("{} ms", state.settings.fade_ms),
+            value: state.settings.fade_ms as f32 / 2_000.0,
+            theme,
+            accent,
+            on_live: set_fade_duration,
+            on_commit: persist,
+        }))
+        .child(toggle_row(
+            "idle-hide",
+            "无操作时隐藏",
+            "键鼠或手柄活动会立即唤醒猫咪",
+            state.settings.idle_hide,
+            ToggleField::IdleHide,
+            theme,
+            accent,
+        ))
+        .child(slider_row(SliderRow {
+            key: "idle-delay-slider",
+            title: "无操作等待时间",
+            value_text: format!(
+                "{:.0} 秒",
+                state.settings.idle_hide_delay_ms as f32 / 1_000.0
+            ),
+            value: ((state.settings.idle_hide_delay_ms as f32 - 5_000.0) / 595_000.0)
+                .clamp(0.0, 1.0),
+            theme,
+            accent,
+            on_live: set_idle_delay,
+            on_commit: persist,
+        }));
+
+    let system_card = card(theme)
+        .key("system-card")
+        .child(section_title("系统", theme))
+        .child(toggle_row(
+            "autostart",
+            "开机自启动",
+            "使用当前程序路径注册登录启动",
+            state.settings.autostart,
+            ToggleField::Autostart,
+            theme,
+            accent,
+        ))
+        .child(
+            action_button(
+                "legacy-migration",
+                "从上一代迁移",
+                false,
+                theme,
+                accent,
+                start_legacy_migration,
+            )
+            .w_full(),
+        )
+        .child(
+            text("读取上一代 BongoCat 的配置、窗口位置、翻转状态和当前模型")
+                .w_full()
+                .wrap()
+                .font(type_::LABEL)
+                .color(theme.text_secondary),
+        )
+        .child(
+            text(state.system_status.clone().unwrap_or_else(|| {
+                if state.settings.legacy_migration_version > 0 {
+                    "上一代迁移已完成，可再次执行以覆盖当前设置".to_owned()
+                } else if state.legacy_available {
+                    "检测到上一代 BongoCat 数据，点击上方按钮迁移".to_owned()
+                } else {
+                    "未检测到上一代 BongoCat 数据".to_owned()
+                }
+            }))
+            .w_full()
+            .wrap()
+            .font(type_::LABEL)
+            .color(theme.text_secondary),
+        )
+        .child(
+            text(format!(
+                "设置文件：{}",
+                crate::config::config_path().display()
+            ))
+            .w_full()
+            .wrap()
+            .font(type_::LABEL)
+            .color(theme.text_secondary),
+        );
+    col()
+        .key("settings-root")
+        .w_full()
+        .h_full()
+        .fill(theme.bg)
+        .padding(22.0)
+        .gap(14.0)
+        .child(
+            row()
+                .key("settings-header")
+                .w_full()
+                .h(46.0)
+                .center_y()
+                .gap(12.0)
+                .child(
+                    el().size(42.0, 42.0)
+                        .radius(14.0)
+                        .fill(accent.alpha(0.16))
+                        .center()
+                        .child(text("ฅ").font(AppText::hero()).color(accent)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .gap(1.0)
+                        .child(text("BongoCat").font(APP_TITLE).color(theme.text))
+                        .child(
+                            text("Rust · Inox2D · Rune")
+                                .font(type_::LABEL)
+                                .color(theme.text_secondary),
+                        ),
+                )
+                .child(status_chip(state.status.label(), theme, accent)),
+        )
+        .child(
+            col()
+                .key("settings-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .gap(14.0)
+                .child(model_card)
+                .child(behavior_card)
+                .child(input_card)
+                .child(fade_card)
+                .child(system_card),
+        )
+        .child(
+            row()
+                .key("settings-actions")
+                .w_full()
+                .gap(10.0)
+                .child(
+                    action_button(
+                        "hide-settings",
+                        "隐藏设置",
+                        false,
+                        theme,
+                        accent,
+                        |state, _| {
+                            state.shared.hide_settings();
+                        },
+                    )
+                    .grow(1.0),
+                )
+                .child(
+                    action_button("quit", "退出", true, theme, accent, |state, tx| {
+                        persist(state);
+                        tx.quit();
+                    })
+                    .grow(1.0),
+                ),
+        )
+        .child(
+            text("Ctrl+Alt+B 设置 · K/M/G 键鼠柄 · H 猫咪")
+                .key("shortcut-hint")
+                .w_full()
+                .align(Align::Center)
+                .font(type_::LABEL)
+                .color(theme.text_secondary),
+        )
+}
+
+fn settings_poll(state: &mut SettingsWindow, _now: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    let version = state.shared.settings_version();
+    if state.settings_version != version {
+        state.settings = state.shared.settings();
+        state.settings_version = version;
+        changed = true;
+    }
+    let status = state.shared.last_input();
+    if state.status != status {
+        state.status = status;
+        changed = true;
+    }
+
+    let incoming = state
+        .import_receiver
+        .as_ref()
+        .and_then(|receiver| match receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Disconnected) => Some(Err("模型导入线程意外结束".to_owned())),
+            Err(TryRecvError::Empty) => None,
+        });
+    if let Some(result) = incoming {
+        state.import_receiver = None;
+        match result {
+            Ok(imported) => {
+                state.settings.custom_model_path = Some(imported.inp_path);
+                state.settings.custom_model_name = Some(imported.name.clone());
+                state.settings.model_choice = ModelChoice::Custom;
+                state.import_status = Some(format!("已导入：{}", imported.name));
+                sync_settings(state);
+                persist(state);
+            }
+            Err(error) => {
+                state.import_status = Some(format!("导入失败：{error}"));
+            }
+        }
+        changed = true;
+    }
+
+    tx.wake_after(Duration::from_millis(250));
+    changed
+}
+
+fn settings_close_request(state: &mut SettingsWindow, _tx: &mut Tx) -> CloseResponse {
+    if state.shared.quit_requested() {
+        return CloseResponse::Close;
+    }
+    state.shared.hide_settings();
+    CloseResponse::Defer
+}
+
+fn card(theme: tok::Theme) -> El {
+    col()
+        .w_full()
+        .padding(16.0)
+        .gap(10.0)
+        .radius(16.0)
+        .fill(theme.card)
+        .border(1.0, theme.card_border)
+        .shadow(0.0, 12.0, theme.shadow_soft)
+}
+
+fn section_title(label: &'static str, theme: tok::Theme) -> El {
+    text(label)
+        .w_full()
+        .font(SECTION_TITLE)
+        .color(theme.text_secondary)
+}
+
+fn status_chip(label: &'static str, theme: tok::Theme, accent: rune::Color) -> El {
+    row()
+        .h(26.0)
+        .px(10.0)
+        .center_y()
+        .gap(7.0)
+        .radius(13.0)
+        .fill(accent.alpha(0.12))
+        .child(el().size(7.0, 7.0).radius(4.0).fill(accent))
+        .child(text(label).font(type_::LABEL).color(theme.text))
+        .label(format!("当前输入：{label}"))
+}
+
+#[derive(Clone, Copy)]
+enum ToggleField {
+    Fade,
+    Mirror,
+    FlipVertical,
+    MirrorPointerX,
+    MirrorPointerY,
+    AlwaysOnTop,
+    EditMode,
+    KeyboardInput,
+    PointerInput,
+    GamepadInput,
+    ShowAllKeys,
+    IdleHide,
+    Autostart,
+}
+
+fn toggle_row(
+    key: &'static str,
+    title: &'static str,
+    description: &'static str,
+    value: bool,
+    field: ToggleField,
+    theme: tok::Theme,
+    accent: rune::Color,
+) -> El {
+    let knob_x = if value { 18.0 } else { 2.0 };
+    let switch = el()
+        .size(38.0, 22.0)
+        .radius(11.0)
+        .fill(if value { accent } else { theme.control_off })
+        .motion(motion::SNAPPY)
+        .child(
+            el().size(18.0, 18.0)
+                .radius(9.0)
+                .absolute(knob_x, 2.0)
+                .fill(theme.knob)
+                .shadow(0.0, 2.0, theme.knob_shadow),
+        );
+
+    row()
+        .key(key)
+        .w_full()
+        .min_h(46.0)
+        .center_y()
+        .gap(14.0)
+        .role("switch")
+        .label(title)
+        .checked(value)
+        .focusable(true)
+        .on_press(move |state: &mut SettingsWindowState| toggle_field(state, field))
+        .child(
+            col()
+                .grow(1.0)
+                .gap(2.0)
+                .child(text(title).font(type_::LABEL).color(theme.text))
+                .child(
+                    text(description)
+                        .wrap()
+                        .font(type_::LABEL)
+                        .color(theme.text_secondary),
+                ),
+        )
+        .child(switch)
+}
+
+struct SliderRow {
+    key: &'static str,
+    title: &'static str,
+    value_text: String,
+    value: f32,
+    theme: tok::Theme,
+    accent: rune::Color,
+    on_live: fn(&mut SettingsWindowState, f32),
+    on_commit: fn(&SettingsWindowState),
+}
+
+fn slider_row(spec: SliderRow) -> El {
+    let SliderRow {
+        key,
+        title,
+        value_text,
+        value,
+        theme,
+        accent,
+        on_live,
+        on_commit,
+    } = spec;
+    let width = 326.0;
+    let knob = 14.0;
+    let travel = width - knob;
+    let to_value = move |x: f32| ((x - knob / 2.0) / travel).clamp(0.0, 1.0);
+    let knob_x = value * travel;
+
+    col()
+        .key(key)
+        .w_full()
+        .gap(7.0)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(text(title).font(type_::LABEL).color(theme.text))
+                .child(
+                    text(value_text)
+                        .font(type_::LABEL)
+                        .color(theme.text_secondary)
+                        .align(Align::End)
+                        .grow(1.0),
+                ),
+        )
+        .child(
+            el().key("track-hit")
+                .w(width)
+                .h(20.0)
+                .role("slider")
+                .label(title)
+                .focusable(true)
+                .on_drag(
+                    move |state: &mut SettingsWindowState, drag, tx| match drag.phase {
+                        Phase::Down => {
+                            drag.data = value;
+                            if (drag.x - knob_x - knob / 2.0).abs() > knob / 2.0 + 3.0 {
+                                on_live(state, to_value(drag.x));
+                            }
+                        }
+                        Phase::Move => {
+                            on_live(state, to_value(drag.x));
+                            tx.instant();
+                        }
+                        Phase::Up => {
+                            if drag.cancelled() {
+                                on_live(state, drag.data);
+                            } else {
+                                on_commit(state);
+                            }
+                        }
+                    },
+                )
+                .child(
+                    el().size(width, 4.0)
+                        .absolute(0.0, 8.0)
+                        .radius(2.0)
+                        .fill(theme.control_track),
+                )
+                .child(
+                    el().size(knob / 2.0 + knob_x, 4.0)
+                        .absolute(0.0, 8.0)
+                        .radius(2.0)
+                        .fill(accent),
+                )
+                .child(
+                    el().size(knob, knob)
+                        .absolute(knob_x, 3.0)
+                        .radius(knob / 2.0)
+                        .fill(theme.knob)
+                        .border(0.5, theme.edge)
+                        .shadow(0.0, 2.0, theme.knob_shadow),
+                ),
+        )
+}
+
+fn action_button(
+    key: &'static str,
+    label: &'static str,
+    primary: bool,
+    theme: tok::Theme,
+    accent: rune::Color,
+    handler: fn(&mut SettingsWindowState, &mut Tx),
+) -> El {
+    row()
+        .key(key)
+        .h(38.0)
+        .center()
+        .radius(11.0)
+        .fill(if primary { accent } else { theme.control_off })
+        .hover_fill(if primary {
+            accent.alpha(0.86)
+        } else {
+            theme.hover
+        })
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .on_press_tx(handler)
+        .child(text(label).font(type_::LABEL).color(if primary {
+            rune::Color::WHITE
+        } else {
+            theme.text
+        }))
+}
+
+fn model_choice_button(
+    key: &'static str,
+    label: &'static str,
+    choice: ModelChoice,
+    selected: ModelChoice,
+    enabled: bool,
+    theme: tok::Theme,
+    accent: rune::Color,
+) -> El {
+    let active = choice == selected;
+    row()
+        .key(key)
+        .grow(1.0)
+        .h(30.0)
+        .center()
+        .radius(9.0)
+        .fill(if active { accent } else { theme.control_off })
+        .hover_fill(if active {
+            accent.alpha(0.88)
+        } else {
+            theme.hover
+        })
+        .role("button")
+        .label(label)
+        .disabled(!enabled)
+        .focusable(enabled)
+        .on_press(move |state: &mut SettingsWindowState| set_model_choice(state, choice))
+        .child(text(label).font(type_::LABEL).color(if active {
+            rune::Color::WHITE
+        } else if enabled {
+            theme.text
+        } else {
+            theme.text_secondary
+        }))
+}
+
+fn set_model_choice(state: &mut SettingsWindowState, choice: ModelChoice) {
+    if choice == ModelChoice::Custom
+        && !state
+            .settings
+            .custom_model_path
+            .as_ref()
+            .is_some_and(|path| path.exists())
+    {
+        return;
+    }
+    state.settings.model_choice = choice;
+    sync_settings(state);
+    persist(state);
+}
+
+fn set_model_scale(state: &mut SettingsWindowState, value: f32) {
+    state.settings.scale = (0.5 + value.clamp(0.0, 1.0) * 1.1).clamp(0.5, 1.6);
+    sync_settings(state);
+}
+
+fn start_legacy_migration(state: &mut SettingsWindowState, tx: &mut Tx) {
+    let Some(source) = crate::legacy_migration::detect() else {
+        state.system_status = Some("未找到上一代 BongoCat 数据".to_owned());
+        tx.instant();
+        return;
+    };
+    match crate::legacy_migration::migrate(state.settings.clone(), &source) {
+        Ok(result) => {
+            let mut summary = result.summary();
+            let legacy_autostart = result.legacy_autostart;
+            state.settings = result.settings;
+            if let Some(enabled) = legacy_autostart {
+                match autostart::set_enabled(enabled) {
+                    Ok(()) => {
+                        state.settings.autostart = enabled;
+                        summary.push_str(if enabled {
+                            "；已启用开机自启"
+                        } else {
+                            "；已关闭开机自启"
+                        });
+                    }
+                    Err(error) => {
+                        summary.push_str(&format!("；开机自启迁移失败：{error:#}"));
+                    }
+                }
+            }
+            state.system_status = Some(summary);
+            state.legacy_available = true;
+            sync_settings(state);
+            persist(state);
+        }
+        Err(error) => {
+            state.system_status = Some(format!("上一代迁移失败：{error:#}"));
+        }
+    }
+    tx.instant();
+}
+
+fn start_import(state: &mut SettingsWindowState, _tx: &mut Tx) {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("导入 BongoCat / Live2D 模型")
+        .add_filter("支持的模型", &["moc3", "json", "inp"])
+        .pick_file()
+    else {
+        return;
+    };
+
+    let (sender, receiver) = mpsc::channel();
+    state.import_receiver = Some(receiver);
+    state.import_status = Some("正在转换模型…".to_owned());
+    let destination = models_dir();
+    let spawn = thread::Builder::new()
+        .name("bongo-model-import".to_owned())
+        .spawn(move || {
+            let result =
+                importer::import_model(&path, &destination).map_err(|error| format!("{error:#}"));
+            let _ = sender.send(result);
+        });
+    if let Err(error) = spawn {
+        state.import_receiver = None;
+        state.import_status = Some(format!("无法启动模型导入线程：{error}"));
+    }
+}
+
+fn toggle_field(state: &mut SettingsWindowState, field: ToggleField) {
+    match field {
+        ToggleField::EditMode => {
+            let enabled = !state.shared.edit_mode();
+            state.shared.set_edit_mode(enabled);
+            apply_click_through(state);
+        }
+        ToggleField::Fade => {
+            state.settings.fade_on_hover = !state.settings.fade_on_hover;
+            sync_settings(state);
+            persist(state);
+        }
+        ToggleField::Mirror => {
+            state.settings.mirror = !state.settings.mirror;
+            sync_settings(state);
+            persist(state);
+        }
+        ToggleField::FlipVertical => {
+            state.settings.flip_vertical = !state.settings.flip_vertical;
+            sync_settings(state);
+            persist(state);
+        }
+        ToggleField::MirrorPointerX => {
+            state.settings.mirror_pointer_x = !state.settings.mirror_pointer_x;
+            sync_settings(state);
+            persist(state);
+        }
+        ToggleField::MirrorPointerY => {
+            state.settings.mirror_pointer_y = !state.settings.mirror_pointer_y;
+            sync_settings(state);
+            persist(state);
+        }
+        ToggleField::AlwaysOnTop => {
+            state.settings.always_on_top = !state.settings.always_on_top;
+            sync_settings(state);
+            if let Some(window) = state.shared.pet_window() {
+                window.set_always_on_top(state.settings.always_on_top);
+            }
+            persist(state);
+        }
+        ToggleField::KeyboardInput => {
+            state.settings.ignore_keyboard = !state.settings.ignore_keyboard;
+            sync_settings(state);
+            persist(state);
+        }
+        ToggleField::PointerInput => {
+            state.settings.ignore_pointer = !state.settings.ignore_pointer;
+            sync_settings(state);
+            persist(state);
+        }
+        ToggleField::GamepadInput => {
+            state.settings.ignore_gamepad = !state.settings.ignore_gamepad;
+            sync_settings(state);
+            persist(state);
+        }
+        ToggleField::ShowAllKeys => {
+            state.settings.show_all_pressed_keys = !state.settings.show_all_pressed_keys;
+            sync_settings(state);
+            persist(state);
+        }
+        ToggleField::IdleHide => {
+            state.settings.idle_hide = !state.settings.idle_hide;
+            sync_settings(state);
+            persist(state);
+        }
+        ToggleField::Autostart => {
+            let enabled = !state.settings.autostart;
+            match autostart::set_enabled(enabled) {
+                Ok(()) => {
+                    state.settings.autostart = enabled;
+                    sync_settings(state);
+                    persist(state);
+                }
+                Err(error) => eprintln!("切换开机自启动失败: {error:#}"),
+            }
+        }
+    }
+}
+fn apply_click_through(state: &SettingsWindowState) {
+    if let Some(window) = state.shared.pet_window()
+        && let Err(error) = window.set_click_through(!state.shared.edit_mode())
+    {
+        eprintln!("设置鼠标穿透失败: {error}");
+    }
+}
+
+fn set_hover_delay(state: &mut SettingsWindowState, value: f32) {
+    state.settings.hover_delay_ms = (value * 2_000.0).round().clamp(0.0, 2_000.0) as u32;
+    sync_settings(state);
+}
+
+fn set_global_opacity(state: &mut SettingsWindowState, value: f32) {
+    state.settings.opacity = (0.01 + value.clamp(0.0, 1.0) * 0.99).clamp(0.01, 1.0);
+    sync_settings(state);
+}
+
+fn set_idle_delay(state: &mut SettingsWindowState, value: f32) {
+    let milliseconds = 5_000.0 + value.clamp(0.0, 1.0) * 595_000.0;
+    state.settings.idle_hide_delay_ms = (milliseconds / 1_000.0).round() as u32 * 1_000;
+    sync_settings(state);
+}
+
+fn set_gamepad_dead_zone(state: &mut SettingsWindowState, value: f32) {
+    state.settings.gamepad_dead_zone = (value.clamp(0.0, 1.0) * 0.9).clamp(0.0, 0.9);
+    sync_settings(state);
+}
+
+fn set_hover_opacity(state: &mut SettingsWindowState, value: f32) {
+    state.settings.hover_opacity = value.clamp(0.0, 1.0);
+    sync_settings(state);
+}
+
+fn set_fade_duration(state: &mut SettingsWindowState, value: f32) {
+    state.settings.fade_ms = (value * 2_000.0).round().clamp(80.0, 2_000.0) as u32;
+    sync_settings(state);
+}
+
+fn sync_settings(state: &mut SettingsWindowState) {
+    state.settings = state.shared.replace_settings(state.settings.clone());
+    state.settings_version = state.shared.settings_version();
+}
+
+fn persist(state: &SettingsWindowState) {
+    persist_shared(&state.shared);
+}
+
+fn persist_shared(shared: &Shared) {
+    if let Err(error) = shared.save_settings() {
+        eprintln!("保存设置失败: {error}");
+    }
+}
+
+fn move_towards(current: f32, target: f32, max_delta: f32) -> f32 {
+    if (target - current).abs() <= max_delta {
+        target
+    } else if target > current {
+        current + max_delta
+    } else {
+        current - max_delta
+    }
+}
+
+#[derive(Default)]
+struct PawPulse {
+    value: f32,
+    velocity: f32,
+    target: f32,
+    hold_until: f64,
+}
+
+impl PawPulse {
+    fn kick(&mut self, now: f64) {
+        self.target = 1.0;
+        self.hold_until = now + 0.065;
+        self.value = self.value.max(0.68);
+    }
+
+    fn update(&mut self, now: f64, dt: f32) -> f32 {
+        if now >= self.hold_until {
+            self.target = 0.0;
+        }
+        let stiffness = 190.0;
+        let damping = 25.0;
+        self.velocity += (self.target - self.value) * stiffness * dt;
+        self.velocity *= (-damping * dt).exp();
+        self.value = (self.value + self.velocity * dt).clamp(0.0, 1.0);
+        if self.target == 0.0 && self.value < 0.002 && self.velocity.abs() < 0.002 {
+            self.value = 0.0;
+            self.velocity = 0.0;
+        }
+        self.value
+    }
+}
+
+pub fn build_windows(
+    shared: Arc<Shared>,
+    displays: &[rune::Display],
+    start_hidden: bool,
+) -> anyhow::Result<(
+    rune::WindowSpec<PetWindow>,
+    rune::WindowSpec<SettingsWindow>,
+)> {
+    let settings = shared.settings();
+    let display = displays
+        .iter()
+        .find(|display| display.primary)
+        .or_else(|| displays.first());
+    let position = settings.position.unwrap_or_else(|| {
+        let Some(display) = display else {
+            return (80, 80);
+        };
+        let scale = display.scale as f32;
+        let width = (PET_BASE_WIDTH * settings.scale * scale).round() as i32;
+        let height = (PET_BASE_HEIGHT * settings.scale * scale).round() as i32;
+        (
+            display.position.0 + display.size.0 as i32 - width - 32,
+            display.position.1 + display.size.1 as i32 - height - 52,
+        )
+    });
+
+    let pet = PetWindow::new(Arc::clone(&shared))?;
+    let pet_state = Arc::clone(&shared);
+    let pet_spec = rune::WindowSpec::new(
+        "pet",
+        rune::AppSpec {
+            title: "BongoCat",
+            size: (
+                PET_BASE_WIDTH * settings.scale,
+                PET_BASE_HEIGHT * settings.scale,
+            ),
+            min_size: Some((PET_BASE_WIDTH * 0.5, PET_BASE_HEIGHT * 0.5)),
+            init: pet_panic_init,
+            view: pet_view,
+            scenes: &[
+                ("wave", pet_scene_wave),
+                ("hover", pet_scene_hover),
+                ("keyboard-left", pet_scene_keyboard_left),
+                ("keyboard-right", pet_scene_keyboard_right),
+                ("gamepad", pet_scene_gamepad),
+            ],
+            fonts: &[],
+            families: ("Inter", "ui-monospace"),
+            setup: None,
+            poll: Some(pet_poll),
+            on_key: None,
+        },
+    )
+    .state(pet)
+    .configured_options(
+        rune::WindowOptions {
+            transparent: true,
+            borderless: true,
+            click_through: true,
+            always_on_top: settings.always_on_top,
+            visible: true,
+            position: Some(position),
+            physical_size: None,
+            min_size: Some((PET_BASE_WIDTH * 0.5, PET_BASE_HEIGHT * 0.5)),
+            max_size: Some((PET_BASE_WIDTH * 1.6, PET_BASE_HEIGHT * 1.6)),
+            resizable: false,
+        }
+        .windows(
+            rune::WindowsWindowOptions::default()
+                .tool_window(true)
+                .no_activate(true)
+                .undecorated_shadow(false),
+        ),
+    )
+    .on_created(move |window| {
+        pet_state.attach_pet_window(window.clone());
+        window.set_always_on_top(pet_state.settings().always_on_top);
+        if let Err(error) = window.set_click_through(!pet_state.edit_mode()) {
+            eprintln!("初始化鼠标穿透失败: {error}");
+        }
+    });
+
+    let settings_window = SettingsWindow::new(Arc::clone(&shared));
+    let settings_state = Arc::clone(&shared);
+    let settings_spec = rune::WindowSpec::new(
+        "settings",
+        rune::AppSpec {
+            title: "BongoCat 设置",
+            size: (SETTINGS_WIDTH, SETTINGS_HEIGHT),
+            min_size: Some((SETTINGS_WIDTH, SETTINGS_HEIGHT)),
+            init: settings_panic_init,
+            view: settings_view,
+            scenes: &[],
+            fonts: &[],
+            families: ("Inter", "ui-monospace"),
+            setup: None,
+            poll: Some(settings_poll),
+            on_key: None,
+        },
+    )
+    .state(settings_window)
+    .options(rune::WindowOptions {
+        resizable: false,
+        min_size: Some((SETTINGS_WIDTH, SETTINGS_HEIGHT)),
+        visible: !start_hidden,
+        ..Default::default()
+    })
+    .on_close_request(settings_close_request)
+    .on_created(move |window| {
+        settings_state.attach_settings_window(window);
+        if start_hidden {
+            settings_state.hide_settings();
+        }
+    });
+
+    Ok((pet_spec, settings_spec))
+}
+
+type SettingsWindowState = SettingsWindow;
+
+// Local text-style helper so the app title can stay visually stronger than token presets.
+struct AppText;
+
+impl AppText {
+    fn hero() -> TextStyle {
+        TextStyle::new(18.0, 600.0)
+    }
+}

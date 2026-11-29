@@ -1,0 +1,142 @@
+# BongoCat for Rust
+
+使用 **Rust + Inox2D + Rune** 实现的 Windows 桌面猫咪。透明桌宠和设置页由 Rune 原生窗口绘制，猫咪模型由 Inox2D 运行时驱动。
+
+![BongoCat 预览](docs/preview.png)
+
+## 当前功能
+
+- 复刻上一代 BongoCat 的 standard / keyboard / gamepad 三套模型与背景。
+- 猫身按真实桌沿遮挡，鼠标上的爪子和桌面设备保持正确前后层级。
+- 全局监听键盘、鼠标和手柄，并自动切换对应场景。
+- 按住键盘或手柄按键时显示上一代 `left-keys` / `right-keys` 爪子图层。
+- 默认每只手显示最近按键，也可切换为按按下顺序叠加显示全部按键。
+- 可手动锁定自动、标准、键盘、手柄或自定义模型。
+- 键盘、鼠标、手柄可独立启停，忽略某类设备时会立即清理其按住状态。
+- 猫咪大小可调，支持透明、无边框、始终置顶和鼠标穿透。
+- 鼠标进入猫咪区域后，可按延迟平滑淡出；离开后恢复。
+- 支持无操作自动隐藏，键鼠或手柄活动会立即唤醒猫咪。
+- 开启“移动模式”后可自由拖动猫咪，位置自动保存。
+- 支持水平 / 垂直翻转、鼠标 X/Y 轴反向、整体不透明度和渐隐时长。
+- 支持手柄摇杆死区，并驱动按键、扳机、摇杆和高亮。
+- 设置页自动跟随系统浅色 / 深色主题。
+- 支持系统托盘菜单和开机自启动；登录启动时只显示猫咪，设置页保持隐藏。
+- 支持从上一代 BongoCat 自动或手动迁移设置、位置、翻转状态和当前模型。
+- 支持导入自定义 `.inp`，以及上一代 Live2D `.moc3` / `.model3.json` 模型包。
+- 导入上一代模型时，会一并复制 `resources/left-keys`、`resources/right-keys` 按键图层。
+
+设置页会跟随系统主题：
+
+| 浅色 | 深色 |
+|---|---|
+| ![浅色设置](docs/settings-light.png) | ![深色设置](docs/settings-dark.png) |
+
+## 运行
+
+```powershell
+cargo run --bin bongo-cat --release
+```
+
+首次构建会拉取并编译 Rune 的固定 Git revision，耗时较长。
+
+## 操作
+
+| 操作 | 行为 |
+|---|---|
+| 键盘输入 | 自动切换到 keyboard 模式；主体键盘和修饰键由左手反馈，方向键由右手反馈 |
+| 鼠标按键 | 自动切换到 standard 模式，并驱动鼠标按键参数 |
+| 手柄按键 / 摇杆 | 自动切换到 gamepad 模式，驱动按键、摇杆和高亮 |
+| 按住按键 | 在猫咪顶层显示对应按键爪子图层 |
+| `Ctrl + Alt + B` | 显示 / 隐藏设置窗口 |
+| `Ctrl + Alt + K` | 启用 / 忽略键盘响应 |
+| `Ctrl + Alt + M` | 启用 / 忽略鼠标响应 |
+| `Ctrl + Alt + G` | 启用 / 忽略手柄响应 |
+| `Ctrl + Alt + H` | 显示 / 隐藏猫咪 |
+| 托盘菜单 | 设置、猫咪显隐、移动模式、设备响应、置顶、镜像、自启动和退出 |
+| 设置 → 模型 | 自动、标准、键盘、手柄、自定义之间切换 |
+| 设置 → 移动模式 | 临时关闭鼠标穿透，拖动猫咪 |
+| 设置 → 输入反馈 | 设备独立开关、全部按键叠加和手柄死区 |
+| 设置 → 淡出与待机 | 悬停延迟、最低不透明度、渐隐时长和无操作隐藏 |
+
+设置与位置保存到：
+
+```text
+%APPDATA%\BongoCat\settings.json
+```
+
+## 从上一代迁移
+
+首次启动新版且 `%APPDATA%\BongoCat\settings.json` 尚不存在时，会自动检测并迁移上一代数据。若新版已经运行过，可在 **设置 → 系统 → 从上一代迁移** 手动执行。
+
+上一代数据从以下目录读取：
+
+```text
+%LOCALAPPDATA%\BongoCat\config\settings.json
+%LOCALAPPDATA%\BongoCat\state\session.json
+%LOCALAPPDATA%\BongoCat\models\
+```
+
+会迁移：
+
+- 窗口位置、缩放比例和整体不透明度。
+- 水平 / 垂直翻转、鼠标 X/Y 轴反向和鼠标输入忽略状态。
+- 悬停隐藏、悬停延迟、渐隐时长和始终置顶。
+- 当前 standard / keyboard / gamepad / 自定义模型。
+- 上一代当前自定义模型会转换到新版自定义模型槽位，并复制背景和按键图层。
+- 手动点击迁移时，会按上一代开机自启设置同步当前程序路径。
+
+上一代数据只会被读取，不会修改或删除。随机表情、随机动作、随机音频以及其他模型库条目暂未迁移，迁移结果会在设置页显示。
+
+## 导入自定义模型
+
+设置页点击 **导入模型**，支持：
+
+- Inochi2D `.inp`
+- Live2D `.moc3`
+- Live2D `.model3.json`
+
+`.moc3` / `.model3.json` 会在后台转换为 Inox2D 模型。请在完整模型包中选择 `.moc3` 或 `.model3.json`；纹理、`cdi3.json`、`physics3.json` 等 sidecar 文件需要保留在原目录。
+
+导入后的运行文件保存在：
+
+```text
+%APPDATA%\BongoCat\models\custom.inp
+%APPDATA%\BongoCat\models\custom-background.png
+%APPDATA%\BongoCat\models\key-images\left\*.png
+%APPDATA%\BongoCat\models\key-images\right\*.png
+```
+
+上一代目录中的以下资源会被自动读取：
+
+```text
+resources/background.png
+resources/left-keys/*.png
+resources/right-keys/*.png
+```
+
+旧版游戏手柄图层名 `LeftTrigger` / `LeftTrigger2` 与新版 `LeftShoulder` / `LeftTrigger` 都能识别。
+
+## 实现说明
+
+- `src/app.rs`：Rune 多窗口、设置页、拖动、淡出、待机隐藏、镜像和模型导入状态。
+- `src/input.rs`：`rdev` 全局键鼠监听、`gilrs` 手柄轮询、设备开关、快捷键和死区。
+- `src/shared.rs`：跨线程设置、按住按键集合、活动时间、窗口显隐与退出请求。
+- `src/tray.rs`：Rune 系统托盘菜单。
+- `src/autostart.rs`：通过 `auto-launch` 管理登录启动。
+- `src/importer.rs`：自定义模型导入、Live2D → Inox2D 转换和按键图层复制。
+- `src/legacy_migration.rs`：上一代设置、会话与当前模型迁移。
+- `src/model.rs`：加载嵌入或自定义 Inox2D `.inp` 模型。
+- `src/rig.rs`：解析原 Live2D 参数烘焙数据，恢复变形、透明度和层级动画。
+- `src/render.rs`：预乘 Alpha 三角形光栅化、遮罩、层级排序、按键顶层反馈和 Rune `NativeSurface` 帧输出。
+- `src/key_images.rs`：内嵌上一代三套模型的按键爪子图层。
+- `assets/models/*.inp`：由上一代 `.moc3`、纹理和配置转换得到的 Inox2D 模型。
+- `assets/backgrounds/*.png`：上一代三套模式背景。
+- `assets/key-images/*.png`：上一代键盘和手柄按键爪子图层。
+
+转换只用于生成仓库内的最终运行资产；`old_models/` 已忽略并从工作区删除，不参与构建，也不会提交。
+
+## 许可
+
+项目代码沿用仓库的 **MPL-2.0**。第三方依赖与自定义模型转换器的许可说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+其中 Live2D 转换依赖 **MINT / mint-core**，使用 **PolyForm Noncommercial 1.0.0** 许可；商业分发前需要取得相应授权或替换转换依赖。

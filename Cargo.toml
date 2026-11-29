@@ -1,0 +1,38 @@
+[package]
+name = "bongo-cat"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "A small Inox2D desktop cat built with Rust and Rune"
+autobins = false
+
+[[bin]]
+name = "bongo-cat"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+auto-launch = "0.6"
+gilrs = "0.11.2"
+glam = "0.29"
+image = { version = "0.25", default-features = false, features = ["png"] }
+inox2d = { git = "https://github.com/Inochi2D/inox2d.git", rev = "d4dd9dd7f16b775042cbda44370570abf9a8cf81" }
+mint-core = { git = "https://github.com/InsanityLabs/MINT_Moc3_INochi_Translator.git", rev = "b2be6b3a89f89b3119531f887e470e6759bafe30", package = "mint-core" }
+rfd = { version = "0.17", default-features = false }
+rdev = "0.5.3"
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04", default-features = false, features = ["accessibility", "embedded-fonts", "segmenter-dictionaries"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[patch.crates-io]
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
+naga = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
+parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
+winit = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
