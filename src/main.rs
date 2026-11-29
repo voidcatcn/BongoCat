@@ -20,6 +20,8 @@ use config::Settings;
 use shared::Shared;
 
 fn main() {
+    configure_render_threads();
+
     if let Some(output) = icon_output_argument() {
         if let Err(error) = icon::generate_icon_assets(&output) {
             eprintln!("生成 BongoCat 图标失败: {error:#}");
@@ -66,6 +68,15 @@ fn main() {
     });
 }
 
+fn configure_render_threads() {
+    let threads = std::thread::available_parallelism()
+        .map(|threads| threads.get().min(4))
+        .unwrap_or(2);
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .thread_name(|index| format!("bongo-render-{index}"))
+        .build_global();
+}
 fn icon_output_argument() -> Option<std::path::PathBuf> {
     let mut args = std::env::args_os();
     while let Some(argument) = args.next() {

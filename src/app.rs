@@ -15,7 +15,7 @@ use crate::autostart;
 use crate::config::{ModelChoice, Settings, models_dir};
 use crate::importer;
 use crate::render::{CatRenderer, SceneKind, VisualState};
-use crate::shared::{InputKind, Shared};
+use crate::shared::{InputKind, KeyOverlay, Shared};
 
 pub const PET_BASE_WIDTH: f32 = 612.0;
 pub const PET_BASE_HEIGHT: f32 = 354.0;
@@ -53,6 +53,32 @@ pub struct PetWindow {
     debug_opacity: Option<f32>,
     applied_scale: f32,
     loaded_custom_path: Option<PathBuf>,
+    last_render_signature: Option<RenderSignature>,
+}
+
+#[derive(Clone, PartialEq)]
+struct RenderSignature {
+    scene: SceneKind,
+    left_paw: i32,
+    right_paw: i32,
+    wave: i32,
+    pointer_x: i32,
+    pointer_y: i32,
+    left_stick_x: i32,
+    left_stick_y: i32,
+    right_stick_x: i32,
+    right_stick_y: i32,
+    opacity: i32,
+    flip_vertical: bool,
+    blink_closed: bool,
+    width: u32,
+    height: u32,
+    custom_model_path: Option<PathBuf>,
+    overlays: Vec<KeyOverlay>,
+}
+
+fn visual_key(value: f32) -> i32 {
+    (value * 4096.0).round() as i32
 }
 
 impl PetWindow {
@@ -92,6 +118,7 @@ impl PetWindow {
             debug_opacity: None,
             applied_scale: settings.scale,
             loaded_custom_path: settings.custom_model_path,
+            last_render_signature: None,
         })
     }
 }
@@ -151,6 +178,7 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     }
 
     let mut ui_changed = false;
+    let mut force_render = state.revision == 0;
     let edit_mode = state.shared.edit_mode();
     if state.edit_mode != edit_mode {
         state.edit_mode = edit_mode;
@@ -161,6 +189,7 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     if state.settings_version != version {
         state.settings = state.shared.settings();
         state.settings_version = version;
+        force_render = true;
         if state.loaded_custom_path != state.settings.custom_model_path {
             if let Err(error) = state
                 .renderer
@@ -303,42 +332,68 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     let overlays = state
         .shared
         .pressed_overlays(state.settings.show_all_pressed_keys);
+    let wave = state.debug_wave.unwrap_or(0.0);
     let visual = VisualState {
         scene,
         left_paw,
         right_paw,
-        wave: state.debug_wave.unwrap_or(0.0),
+        wave,
         flip_vertical: state.settings.flip_vertical,
         pointer: state.pointer,
         left_stick: state.left_stick,
         right_stick: state.right_stick,
         opacity,
     };
-
-    match state
-        .renderer
-        .render(width, height, now as f32, dt, &visual, &overlays)
-    {
-        Ok(pixels) => {
-            state.revision = state.revision.wrapping_add(1);
-            let frame = ByteFrame {
-                width,
-                height,
-                format: Format::Bgra,
-                color: ColorInfo {
-                    matrix: Matrix::Bt709,
-                    transfer: Transfer::Srgb,
-                },
-                planes: [pixels, Vec::new()],
-            };
-            if let Err(error) = state.surface.push_bytes(frame, state.revision) {
-                eprintln!("提交猫咪帧失败: {error}");
+    let signature = RenderSignature {
+        scene,
+        left_paw: visual_key(left_paw),
+        right_paw: visual_key(right_paw),
+        wave: visual_key(wave),
+        pointer_x: visual_key(state.pointer.x),
+        pointer_y: visual_key(state.pointer.y),
+        left_stick_x: visual_key(state.left_stick.x),
+        left_stick_y: visual_key(state.left_stick.y),
+        right_stick_x: visual_key(state.right_stick.x),
+        right_stick_y: visual_key(state.right_stick.y),
+        opacity: visual_key(opacity),
+        flip_vertical: state.settings.flip_vertical,
+        blink_closed: crate::render::blink_closed(now as f32),
+        width,
+        height,
+        custom_model_path: state.settings.custom_model_path.clone(),
+        overlays: overlays.clone(),
+    };
+    let should_render = force_render || state.last_render_signature.as_ref() != Some(&signature);
+    if should_render {
+        match state
+            .renderer
+            .render(width, height, now as f32, dt, &visual, &overlays)
+        {
+            Ok(pixels) => {
+                state.revision = state.revision.wrapping_add(1);
+                let frame = ByteFrame {
+                    width,
+                    height,
+                    format: Format::Bgra,
+                    color: ColorInfo {
+                        matrix: Matrix::Bt709,
+                        transfer: Transfer::Srgb,
+                    },
+                    planes: [pixels, Vec::new()],
+                };
+                match state.surface.push_bytes(frame, state.revision) {
+                    Ok(()) => state.last_render_signature = Some(signature),
+                    Err(error) => eprintln!("提交猫咪帧失败: {error}"),
+                }
             }
+            Err(error) => eprintln!("渲染猫咪失败: {error:#}"),
         }
-        Err(error) => eprintln!("渲染猫咪失败: {error:#}"),
     }
-
-    tx.wake_after(Duration::from_secs_f64(1.0 / 30.0));
+    tx.wake_after(if should_render {
+        Duration::from_secs_f64(1.0 / 30.0)
+    } else {
+        Duration::from_millis(50)
+    });
     ui_changed
 }
 
@@ -781,7 +836,12 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
         )
         .child(
             text(format!(
-                "设置文件：{}",
+                "{}：{}",
+                if crate::config::portable_mode() {
+                    "便携设置"
+                } else {
+                    "设置文件"
+                },
                 crate::config::config_path().display()
             ))
             .w_full()

@@ -138,7 +138,7 @@ impl Rig {
         self.parts.get(texture_id).and_then(Option::as_ref)
     }
 
-    pub fn evaluate(&self, overrides: &HashMap<String, Vec2>) -> Evaluation {
+    pub fn evaluate(&self, overrides: &HashMap<&'static str, Vec2>) -> Evaluation {
         let mut evaluation = Evaluation {
             deform: vec![None; self.parts.len()],
             opacity: vec![None; self.parts.len()],
@@ -146,7 +146,7 @@ impl Rig {
         };
         for parameter in &self.parameters {
             let value = overrides
-                .get(&parameter.name)
+                .get(parameter.name.as_str())
                 .copied()
                 .unwrap_or(parameter.default)
                 .clamp(parameter.min, parameter.max);

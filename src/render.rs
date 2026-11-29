@@ -12,6 +12,7 @@ use inox2d::node::InoxNodeUuid;
 use inox2d::node::components::{Mask, MaskMode, Masks};
 use inox2d::node::drawables::{CompositeComponents, TexturedMeshComponents};
 use inox2d::render::{CompositeRenderCtx, InoxRenderer, InoxRendererExt, TexturedMeshRenderCtx};
+use rayon::prelude::*;
 
 use crate::config::ModelChoice;
 use crate::key_images;
@@ -74,6 +75,8 @@ struct Bitmap {
     width: u32,
     height: u32,
     rgba: Vec<u8>,
+    bounds: (u32, u32, u32, u32),
+    opaque: bool,
 }
 
 impl Bitmap {
@@ -81,10 +84,22 @@ impl Bitmap {
         let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
             .context("解码 PNG 资产失败")?
             .into_rgba8();
+        let width = image.width();
+        let height = image.height();
+        let rgba = image.into_raw();
+        let bounds = alpha_bounds(width, height, &rgba);
+        let opaque = bounds == (0, 0, width, height)
+            && rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == u8::MAX);
         Ok(Self {
-            width: image.width(),
-            height: image.height(),
-            rgba: image.into_raw(),
+            width,
+            height,
+            rgba,
+            bounds,
+            opaque,
         })
     }
 
@@ -103,6 +118,8 @@ impl Bitmap {
             width: 1,
             height: 1,
             rgba: vec![0, 0, 0, 0],
+            bounds: (0, 0, 0, 0),
+            opaque: false,
         }
     }
 }
@@ -310,46 +327,67 @@ impl Canvas {
         self.premultiplied.fill(0.0);
     }
 
-    fn blend_premultiplied(&mut self, x: u32, y: u32, color: [f32; 4], opacity: f32, mask: f32) {
-        if x >= self.width || y >= self.height || color[3] <= 0.0 || opacity <= 0.0 {
-            return;
-        }
-        let scale = opacity * mask;
-        let alpha = (color[3] * scale).clamp(0.0, 1.0);
-        if alpha <= f32::EPSILON {
-            return;
-        }
-        let inverse = 1.0 - alpha;
-        let index = ((y * self.width + x) * 4) as usize;
-        let pixel = &mut self.premultiplied[index..index + 4];
-        pixel[0] = color[0] * scale + pixel[0] * inverse;
-        pixel[1] = color[1] * scale + pixel[1] * inverse;
-        pixel[2] = color[2] * scale + pixel[2] * inverse;
-        pixel[3] = alpha + pixel[3] * inverse;
-    }
-
     fn draw_bitmap(&mut self, bitmap: &Bitmap) {
-        if bitmap.width == 0 || bitmap.height == 0 {
+        let (left, top, width, height) = bitmap.bounds;
+        if width == 0 || height == 0 || bitmap.width == 0 || bitmap.height == 0 {
             return;
         }
-        for y in 0..self.height {
-            let v = if self.height <= 1 {
-                0.0
-            } else {
-                y as f32 / (self.height - 1) as f32
-            };
-            for x in 0..self.width {
-                let u = if self.width <= 1 {
-                    0.0
-                } else {
-                    x as f32 / (self.width - 1) as f32
-                };
+        let canvas_width = self.width;
+        let canvas_height = self.height;
+        let scale_x = canvas_width as f32 / bitmap.width as f32;
+        let scale_y = canvas_height as f32 / bitmap.height as f32;
+        let dest_left = (left as f32 * scale_x).floor().max(0.0) as u32;
+        let dest_top = (top as f32 * scale_y).floor().max(0.0) as u32;
+        let dest_right = ((left + width) as f32 * scale_x)
+            .ceil()
+            .min(canvas_width as f32) as u32;
+        let dest_bottom = ((top + height) as f32 * scale_y)
+            .ceil()
+            .min(canvas_height as f32) as u32;
+        if dest_left >= dest_right || dest_top >= dest_bottom {
+            return;
+        }
+        let u_denominator = canvas_width.saturating_sub(1).max(1) as f32;
+        let v_denominator = canvas_height.saturating_sub(1).max(1) as f32;
+        let shade_row = |target_row: &mut [f32], y: u32| {
+            let v = y as f32 / v_denominator;
+            for x in dest_left..dest_right {
+                let u = x as f32 / u_denominator;
                 let color = sample_bilinear(bitmap, u, v);
-                self.blend_premultiplied(x, y, color, 1.0, 1.0);
+                if bitmap.opaque {
+                    target_row[x as usize * 4..x as usize * 4 + 4].copy_from_slice(&color);
+                } else {
+                    let alpha = color[3].clamp(0.0, 1.0);
+                    if alpha <= f32::EPSILON {
+                        continue;
+                    }
+                    let inverse = 1.0 - alpha;
+                    let index = x as usize * 4;
+                    let pixel = &mut target_row[index..index + 4];
+                    pixel[0] = color[0] + pixel[0] * inverse;
+                    pixel[1] = color[1] + pixel[1] * inverse;
+                    pixel[2] = color[2] + pixel[2] * inverse;
+                    pixel[3] = alpha + pixel[3] * inverse;
+                }
+            }
+        };
+        let rows = dest_bottom - dest_top;
+        let columns = dest_right - dest_left;
+        let row_values = canvas_width as usize * 4;
+        if u64::from(rows) * u64::from(columns) >= 16_384 {
+            self.premultiplied
+                .par_chunks_mut(row_values)
+                .enumerate()
+                .skip(dest_top as usize)
+                .take(rows as usize)
+                .for_each(|(y, row)| shade_row(row, y as u32));
+        } else {
+            for y in dest_top..dest_bottom {
+                let start = y as usize * row_values;
+                shade_row(&mut self.premultiplied[start..start + row_values], y);
             }
         }
     }
-
     fn draw_parts(&mut self, mut parts: Vec<PreparedPart>, textures: &[Bitmap]) {
         parts.sort_by(|a, b| {
             b.zsort
@@ -393,7 +431,8 @@ impl Canvas {
             return;
         }
 
-        for y in min_y..max_y {
+        let width = self.width;
+        let shade_row = |target_row: &mut [f32], y: u32| {
             for x in min_x..max_x {
                 let point = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
                 let w0 = edge(b, c, point) / area;
@@ -403,7 +442,7 @@ impl Canvas {
                     continue;
                 }
                 let mask = mask
-                    .and_then(|mask| mask.get((y * self.width + x) as usize))
+                    .and_then(|mask| mask.get((y * width + x) as usize))
                     .copied()
                     .unwrap_or(1.0);
                 if mask <= 0.0 {
@@ -417,11 +456,37 @@ impl Canvas {
                     sample[2] * tint.z,
                     sample[3],
                 ];
-                self.blend_premultiplied(x, y, color, opacity, mask);
+                let scale = opacity * mask;
+                let alpha = (color[3] * scale).clamp(0.0, 1.0);
+                if alpha <= f32::EPSILON {
+                    continue;
+                }
+                let inverse = 1.0 - alpha;
+                let index = (x * 4) as usize;
+                let pixel = &mut target_row[index..index + 4];
+                pixel[0] = color[0] * scale + pixel[0] * inverse;
+                pixel[1] = color[1] * scale + pixel[1] * inverse;
+                pixel[2] = color[2] * scale + pixel[2] * inverse;
+                pixel[3] = alpha + pixel[3] * inverse;
+            }
+        };
+
+        let rows = (max_y - min_y) as usize;
+        let row_values = width as usize * 4;
+        if rows.saturating_mul((max_x - min_x) as usize) >= 16_384 {
+            self.premultiplied
+                .par_chunks_mut(row_values)
+                .enumerate()
+                .skip(min_y as usize)
+                .take(rows)
+                .for_each(|(y, row)| shade_row(row, y as u32));
+        } else {
+            for y in min_y..max_y {
+                let start = y as usize * row_values;
+                shade_row(&mut self.premultiplied[start..start + row_values], y);
             }
         }
     }
-
     fn rasterize_mask(
         &self,
         triangles: &[PreparedTriangle],
@@ -429,6 +494,7 @@ impl Canvas {
         opacity: f32,
         target: &mut [f32],
     ) {
+        let width = self.width;
         for triangle in triangles {
             let (a, b, c) = (triangle.a, triangle.b, triangle.c);
             let area = edge(a, b, c);
@@ -439,7 +505,10 @@ impl Canvas {
             let max_x = a.x.max(b.x).max(c.x).ceil().min(self.width as f32) as u32;
             let min_y = a.y.min(b.y).min(c.y).floor().max(0.0) as u32;
             let max_y = a.y.max(b.y).max(c.y).ceil().min(self.height as f32) as u32;
-            for y in min_y..max_y {
+            if min_x >= max_x || min_y >= max_y {
+                continue;
+            }
+            let shade_row = |row: &mut [f32], y: u32| {
                 for x in min_x..max_x {
                     let point = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
                     let w0 = edge(b, c, point) / area;
@@ -450,13 +519,26 @@ impl Canvas {
                     }
                     let uv = triangle.uv_a * w0 + triangle.uv_b * w1 + triangle.uv_c * w2;
                     let alpha = sample_bilinear(texture, uv.x, uv.y)[3] * opacity;
-                    let index = (y * self.width + x) as usize;
-                    target[index] = target[index].max(alpha.clamp(0.0, 1.0));
+                    let pixel = &mut row[x as usize];
+                    *pixel = pixel.max(alpha.clamp(0.0, 1.0));
+                }
+            };
+            let rows = (max_y - min_y) as usize;
+            if rows.saturating_mul((max_x - min_x) as usize) >= 16_384 {
+                target
+                    .par_chunks_mut(width as usize)
+                    .enumerate()
+                    .skip(min_y as usize)
+                    .take(rows)
+                    .for_each(|(y, row)| shade_row(row, y as u32));
+            } else {
+                for y in min_y..max_y {
+                    let start = y as usize * width as usize;
+                    shade_row(&mut target[start..start + width as usize], y);
                 }
             }
         }
     }
-
     fn to_bgra(&self, opacity: f32, flip_vertical: bool) -> Vec<u8> {
         let opacity = opacity.clamp(0.0, 1.0);
         let width = self.width as usize;
@@ -465,21 +547,28 @@ impl Canvas {
         let (source_pixels, remainder) = self.premultiplied.as_chunks::<4>();
         let (target_pixels, destination_remainder) = out.as_chunks_mut::<4>();
         debug_assert!(remainder.is_empty() && destination_remainder.is_empty());
-        for (y, source_row) in source_pixels.chunks_exact(width).enumerate() {
-            let target_y = if flip_vertical { height - 1 - y } else { y };
-            let target_row = &mut target_pixels[target_y * width..(target_y + 1) * width];
-            for (source, target) in source_row.iter().zip(target_row) {
-                let alpha = source[3].clamp(0.0, 1.0);
-                if alpha <= 1e-5 {
-                    continue;
+        target_pixels
+            .par_chunks_mut(width)
+            .enumerate()
+            .for_each(|(target_y, target_row)| {
+                let source_y = if flip_vertical {
+                    height - 1 - target_y
+                } else {
+                    target_y
+                };
+                let source_row = &source_pixels[source_y * width..(source_y + 1) * width];
+                for (source, target) in source_row.iter().zip(target_row) {
+                    let alpha = source[3].clamp(0.0, 1.0);
+                    if alpha <= 1e-5 {
+                        continue;
+                    }
+                    let inverse_alpha = 1.0 / alpha;
+                    target[0] = to_u8(source[2] * inverse_alpha);
+                    target[1] = to_u8(source[1] * inverse_alpha);
+                    target[2] = to_u8(source[0] * inverse_alpha);
+                    target[3] = to_u8(alpha * opacity);
                 }
-                let inverse_alpha = 1.0 / alpha;
-                target[0] = to_u8(source[2] * inverse_alpha);
-                target[1] = to_u8(source[1] * inverse_alpha);
-                target[2] = to_u8(source[0] * inverse_alpha);
-                target[3] = to_u8(alpha * opacity);
-            }
-        }
+            });
         out
     }
 }
@@ -662,108 +751,71 @@ impl CatRenderer {
         Ok(self.canvas.to_bgra(state.opacity, state.flip_vertical))
     }
 }
-fn parameter_overrides(state: &VisualState, elapsed: f32) -> HashMap<String, Vec2> {
-    let mut values = HashMap::new();
+pub fn blink_closed(elapsed: f32) -> bool {
     let cycle = elapsed.rem_euclid(4.8);
-    let blink = if (0.02..0.12).contains(&cycle) || (4.48..4.58).contains(&cycle) {
-        0.0
-    } else {
-        1.0
-    };
-    values.insert("挥手".to_owned(), Vec2::new(state.wave * 30.0, 0.0));
-    values.insert("左眼 开闭".to_owned(), Vec2::new(blink, 0.0));
-    values.insert("右眼".to_owned(), Vec2::new(blink, 0.0));
+    (0.02..0.12).contains(&cycle) || (4.48..4.58).contains(&cycle)
+}
+fn parameter_overrides(state: &VisualState, elapsed: f32) -> HashMap<&'static str, Vec2> {
+    let mut values = HashMap::new();
+    let blink = if blink_closed(elapsed) { 0.0 } else { 1.0 };
+    values.insert("挥手", Vec2::new(state.wave * 30.0, 0.0));
+    values.insert("左眼 开闭", Vec2::new(blink, 0.0));
+    values.insert("右眼", Vec2::new(blink, 0.0));
 
     match state.scene {
         SceneKind::Standard => {
-            values.insert("鼠标X".to_owned(), Vec2::new(state.pointer.x * 30.0, 0.0));
-            values.insert("鼠标Y".to_owned(), Vec2::new(state.pointer.y * 30.0, 0.0));
-            values.insert("鼠标左键按下".to_owned(), Vec2::new(state.left_paw, 0.0));
-            values.insert("鼠标右键按下".to_owned(), Vec2::new(state.right_paw, 0.0));
+            values.insert("鼠标X", Vec2::new(state.pointer.x * 30.0, 0.0));
+            values.insert("鼠标Y", Vec2::new(state.pointer.y * 30.0, 0.0));
+            values.insert("鼠标左键按下", Vec2::new(state.left_paw, 0.0));
+            values.insert("鼠标右键按下", Vec2::new(state.right_paw, 0.0));
             values.insert(
-                "键盘按下".to_owned(),
+                "键盘按下",
                 Vec2::new(state.left_paw.max(state.right_paw), 0.0),
             );
             values.insert(
-                "角度".to_owned(),
+                "角度",
                 Vec2::new(state.pointer.x * 30.0, state.pointer.y * 30.0),
             );
         }
         SceneKind::Keyboard => {
-            values.insert("左手按下".to_owned(), Vec2::new(state.left_paw, 0.0));
-            values.insert("右手按下".to_owned(), Vec2::new(state.right_paw, 0.0));
+            values.insert("左手按下", Vec2::new(state.left_paw, 0.0));
+            values.insert("右手按下", Vec2::new(state.right_paw, 0.0));
             values.insert(
-                "角度".to_owned(),
+                "角度",
                 Vec2::new((state.right_paw - state.left_paw) * 12.0, 0.0),
             );
         }
         SceneKind::Custom => {
-            values.insert("鼠标X".to_owned(), Vec2::new(state.pointer.x * 30.0, 0.0));
-            values.insert("鼠标Y".to_owned(), Vec2::new(state.pointer.y * 30.0, 0.0));
-            values.insert("鼠标左键按下".to_owned(), Vec2::new(state.left_paw, 0.0));
-            values.insert("鼠标右键按下".to_owned(), Vec2::new(state.right_paw, 0.0));
-            values.insert("左手按下".to_owned(), Vec2::new(state.left_paw, 0.0));
-            values.insert("右手按下".to_owned(), Vec2::new(state.right_paw, 0.0));
+            values.insert("鼠标X", Vec2::new(state.pointer.x * 30.0, 0.0));
+            values.insert("鼠标Y", Vec2::new(state.pointer.y * 30.0, 0.0));
+            values.insert("鼠标左键按下", Vec2::new(state.left_paw, 0.0));
+            values.insert("鼠标右键按下", Vec2::new(state.right_paw, 0.0));
+            values.insert("左手按下", Vec2::new(state.left_paw, 0.0));
+            values.insert("右手按下", Vec2::new(state.right_paw, 0.0));
+            values.insert("左摇杆X", Vec2::new(state.left_stick.x * 30.0, 0.0));
+            values.insert("左摇杆Y", Vec2::new(state.left_stick.y * 30.0, 0.0));
+            values.insert("右摇杆X", Vec2::new(state.right_stick.x * 30.0, 0.0));
+            values.insert("右摇杆Y", Vec2::new(state.right_stick.y * 30.0, 0.0));
             values.insert(
-                "左摇杆X".to_owned(),
-                Vec2::new(state.left_stick.x * 30.0, 0.0),
-            );
-            values.insert(
-                "左摇杆Y".to_owned(),
-                Vec2::new(state.left_stick.y * 30.0, 0.0),
-            );
-            values.insert(
-                "右摇杆X".to_owned(),
-                Vec2::new(state.right_stick.x * 30.0, 0.0),
-            );
-            values.insert(
-                "右摇杆Y".to_owned(),
-                Vec2::new(state.right_stick.y * 30.0, 0.0),
-            );
-            values.insert(
-                "角度".to_owned(),
+                "角度",
                 Vec2::new(state.left_stick.x * 30.0, state.left_stick.y * 30.0),
             );
         }
         SceneKind::Gamepad => {
-            values.insert("左手按下".to_owned(), Vec2::new(state.left_paw, 0.0));
-            values.insert("右手按下".to_owned(), Vec2::new(state.right_paw, 0.0));
-            values.insert(
-                "左摇杆X".to_owned(),
-                Vec2::new(state.left_stick.x * 30.0, 0.0),
-            );
-            values.insert(
-                "左摇杆Y".to_owned(),
-                Vec2::new(state.left_stick.y * 30.0, 0.0),
-            );
-            values.insert(
-                "右摇杆X".to_owned(),
-                Vec2::new(state.right_stick.x * 30.0, 0.0),
-            );
-            values.insert(
-                "右摇杆Y".to_owned(),
-                Vec2::new(state.right_stick.y * 30.0, 0.0),
-            );
+            values.insert("左手按下", Vec2::new(state.left_paw, 0.0));
+            values.insert("右手按下", Vec2::new(state.right_paw, 0.0));
+            values.insert("左摇杆X", Vec2::new(state.left_stick.x * 30.0, 0.0));
+            values.insert("左摇杆Y", Vec2::new(state.left_stick.y * 30.0, 0.0));
+            values.insert("右摇杆X", Vec2::new(state.right_stick.x * 30.0, 0.0));
+            values.insert("右摇杆Y", Vec2::new(state.right_stick.y * 30.0, 0.0));
             let left_active = state.left_stick.length() > 0.12 || state.left_paw > 0.05;
             let right_active = state.right_stick.length() > 0.12 || state.right_paw > 0.05;
+            values.insert("左摇杆点亮", Vec2::new(left_active as u8 as f32, 0.0));
+            values.insert("右摇杆点亮", Vec2::new(right_active as u8 as f32, 0.0));
+            values.insert("显示摇杆左手", Vec2::new(left_active as u8 as f32, 0.0));
+            values.insert("显示摇杆右手", Vec2::new(right_active as u8 as f32, 0.0));
             values.insert(
-                "左摇杆点亮".to_owned(),
-                Vec2::new(left_active as u8 as f32, 0.0),
-            );
-            values.insert(
-                "右摇杆点亮".to_owned(),
-                Vec2::new(right_active as u8 as f32, 0.0),
-            );
-            values.insert(
-                "显示摇杆左手".to_owned(),
-                Vec2::new(left_active as u8 as f32, 0.0),
-            );
-            values.insert(
-                "显示摇杆右手".to_owned(),
-                Vec2::new(right_active as u8 as f32, 0.0),
-            );
-            values.insert(
-                "角度".to_owned(),
+                "角度",
                 Vec2::new(state.left_stick.x * 30.0, state.left_stick.y * 30.0),
             );
         }
@@ -801,6 +853,7 @@ struct Collector<'a> {
     background_parts: RefCell<Vec<PreparedPart>>,
     mask_accum: RefCell<Vec<f32>>,
     mask_source: RefCell<Vec<f32>>,
+    mask_snapshot: RefCell<Option<Arc<Vec<f32>>>>,
     mask_mode: Cell<u8>,
     source_dirty: Cell<bool>,
     masked: Cell<bool>,
@@ -829,6 +882,7 @@ impl<'a> Collector<'a> {
             background_parts: RefCell::new(Vec::new()),
             mask_accum: RefCell::new(Vec::new()),
             mask_source: RefCell::new(Vec::new()),
+            mask_snapshot: RefCell::new(None),
             mask_mode: Cell::new(0),
             source_dirty: Cell::new(false),
             masked: Cell::new(false),
@@ -847,12 +901,16 @@ impl<'a> Collector<'a> {
         }
         let source = self.mask_source.borrow();
         let mut accum = self.mask_accum.borrow_mut();
-        for (target, source) in accum.iter_mut().zip(source.iter()) {
-            if self.mask_mode.get() == 1 {
-                *target *= 1.0 - source;
-            } else {
-                *target = target.max(*source);
-            }
+        if self.mask_mode.get() == 1 {
+            accum
+                .par_iter_mut()
+                .zip(source.par_iter())
+                .for_each(|(target, source)| *target *= 1.0 - source);
+        } else {
+            accum
+                .par_iter_mut()
+                .zip(source.par_iter())
+                .for_each(|(target, source)| *target = target.max(*source));
         }
     }
 
@@ -932,6 +990,7 @@ impl InoxRenderer for Collector<'_> {
             .resize((self.width * self.height) as usize, 0.0);
         self.masked.set(false);
         self.source_dirty.set(false);
+        *self.mask_snapshot.borrow_mut() = None;
     }
 
     fn on_begin_mask(&self, mask: &Mask) {
@@ -942,10 +1001,12 @@ impl InoxRenderer for Collector<'_> {
             MaskMode::Dodge => 1,
         });
         self.source_dirty.set(false);
+        *self.mask_snapshot.borrow_mut() = None;
     }
 
     fn on_begin_masked_content(&self) {
         self.commit_mask();
+        *self.mask_snapshot.borrow_mut() = Some(Arc::new(self.mask_accum.borrow().clone()));
         self.masked.set(true);
     }
 
@@ -1003,7 +1064,8 @@ impl InoxRenderer for Collector<'_> {
         let mask = self
             .masked
             .get()
-            .then(|| Arc::new(self.mask_accum.borrow().clone()));
+            .then(|| self.mask_snapshot.borrow().clone())
+            .flatten();
         let base_zsort = self.rig.part(texture_id).map_or(0.0, |part| part.zsort);
         let z_offset = self
             .evaluation
@@ -1061,6 +1123,31 @@ fn edge(a: Vec2, b: Vec2, point: Vec2) -> f32 {
     (point.x - a.x) * (b.y - a.y) - (point.y - a.y) * (b.x - a.x)
 }
 
+fn alpha_bounds(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, u32, u32) {
+    let mut min_x = width;
+    let mut min_y = height;
+    let mut max_x = 0;
+    let mut max_y = 0;
+    let mut found = false;
+    for y in 0..height {
+        for x in 0..width {
+            let index = ((y * width + x) * 4 + 3) as usize;
+            if rgba.get(index).copied().unwrap_or_default() == 0 {
+                continue;
+            }
+            found = true;
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+    }
+    if found {
+        (min_x, min_y, max_x - min_x + 1, max_y - min_y + 1)
+    } else {
+        (0, 0, 0, 0)
+    }
+}
 fn sample_bilinear(bitmap: &Bitmap, u: f32, v: f32) -> [f32; 4] {
     let u = u.clamp(0.0, 1.0);
     let v = v.clamp(0.0, 1.0);
@@ -1128,6 +1215,38 @@ mod tests {
             right_stick: Vec2::ZERO,
             opacity: 1.0,
         }
+    }
+
+    #[test]
+    #[ignore]
+    fn benchmark_render_frames() {
+        use std::time::Instant;
+        let mut renderer = CatRenderer::new().expect("renderer");
+        let state = visual(SceneKind::Keyboard);
+        for _ in 0..20 {
+            renderer
+                .render(612, 354, 0.0, 1.0 / 30.0, &state, &[])
+                .expect("warmup");
+        }
+        let start = Instant::now();
+        for _ in 0..200 {
+            renderer
+                .render(612, 354, 0.0, 1.0 / 30.0, &state, &[])
+                .expect("frame");
+        }
+        let plain = start.elapsed() / 200;
+        let overlay = KeyOverlay {
+            asset: "KeyA",
+            side: KeySide::Left,
+        };
+        let start = Instant::now();
+        for _ in 0..200 {
+            renderer
+                .render(612, 354, 0.0, 1.0 / 30.0, &state, &[overlay.clone()])
+                .expect("overlay frame");
+        }
+        let with_overlay = start.elapsed() / 200;
+        eprintln!("render baseline: plain={plain:?}, overlay={with_overlay:?}");
     }
 
     #[test]

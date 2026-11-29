@@ -120,6 +120,33 @@ impl Settings {
 }
 
 pub fn config_path() -> PathBuf {
+    config_root().join("settings.json")
+}
+
+pub fn models_dir() -> PathBuf {
+    config_root().join("models")
+}
+
+pub fn portable_mode() -> bool {
+    portable_root().is_some()
+}
+
+fn config_root() -> PathBuf {
+    portable_root().unwrap_or_else(appdata_root)
+}
+
+fn portable_root() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|executable| portable_root_from_executable(&executable))
+}
+
+fn portable_root_from_executable(executable: &std::path::Path) -> Option<PathBuf> {
+    let directory = executable.parent()?.to_path_buf();
+    directory.join("portable").is_file().then_some(directory)
+}
+
+fn appdata_root() -> PathBuf {
     #[cfg(target_os = "windows")]
     let root = std::env::var_os("APPDATA")
         .map(PathBuf::from)
@@ -131,20 +158,33 @@ pub fn config_path() -> PathBuf {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .unwrap_or_else(|| PathBuf::from("."));
 
-    root.join("BongoCat").join("settings.json")
+    root.join("BongoCat")
 }
-
-pub fn models_dir() -> PathBuf {
-    config_path()
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("."))
-        .join("models")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn portable_marker_selects_the_executable_directory() {
+        let root = std::env::temp_dir().join(format!(
+            "bongo-cat-portable-config-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let executable = root.join("BongoCat.exe");
+        std::fs::write(&executable, []).unwrap();
+        assert_eq!(portable_root_from_executable(&executable), None);
+        std::fs::write(root.join("portable"), []).unwrap();
+        assert_eq!(
+            portable_root_from_executable(&executable),
+            Some(root.clone())
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
     #[test]
     fn older_settings_files_gain_legacy_input_defaults() {
         let mut settings: Settings = serde_json::from_str("{}").expect("empty settings");

@@ -26,6 +26,14 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/bongo-cat.exe "dist/BongoCat-v0.1.0-windows-x86_64.exe"
+
+          $portableDir = Join-Path $env:RUNNER_TEMP "BongoCat-v0.1.0-windows-x86_64-portable"
+          New-Item -ItemType Directory -Force $portableDir | Out-Null
+          Copy-Item target/release/bongo-cat.exe (Join-Path $portableDir "BongoCat.exe")
+          New-Item -ItemType File (Join-Path $portableDir "portable") | Out-Null
+          Copy-Item README.md, THIRD_PARTY_NOTICES.md, LICENSE $portableDir
+          Compress-Archive -Path $portableDir -DestinationPath "dist/BongoCat-v0.1.0-windows-x86_64-portable.zip" -CompressionLevel Optimal
+          Get-ChildItem dist | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         with:
           name: windows-assets
@@ -168,6 +176,7 @@ jobs:
           for asset in \
             BongoCat-v0.1.0-windows-x86_64.exe \
             BongoCat-v0.1.0-windows-x86_64.exe.sha256 \
+            BongoCat-v0.1.0-windows-x86_64-portable.zip \
             BongoCat-v0.1.0-macos-universal.zip \
             BongoCat-v0.1.0-linux-x86_64.tar.gz \
             SHA256SUMS.txt; do

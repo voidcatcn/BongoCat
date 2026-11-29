@@ -19,6 +19,7 @@
 - 开启“移动模式”后可自由拖动猫咪，位置自动保存。
 - 支持水平 / 垂直翻转、鼠标 X/Y 轴反向、整体不透明度和渐隐时长。
 - 支持手柄摇杆死区，并驱动按键、扳机、摇杆和高亮。
+- CPU 光栅化使用多核并行、透明图层边界裁剪和空闲帧跳过。
 - 设置页自动跟随系统浅色 / 深色主题。
 - 支持系统托盘菜单和开机自启动；登录启动时只显示猫咪，设置页保持隐藏。
 - 支持从上一代 BongoCat 自动或手动迁移设置、位置、翻转状态和当前模型。
@@ -59,10 +60,27 @@ cargo run --bin bongo-cat --release
 | 设置 → 输入反馈 | 设备独立开关、全部按键叠加和手柄死区 |
 | 设置 → 淡出与待机 | 悬停延迟、最低不透明度、渐隐时长和无操作隐藏 |
 
-设置与位置保存到：
+普通模式会把设置与位置保存到：
 
 ```text
 %APPDATA%\BongoCat\settings.json
+```
+
+## 便携模式
+
+在 `BongoCat.exe` 同目录创建一个无扩展名的空文件 `portable`，重启程序后：
+
+```text
+BongoCat.exe
+portable
+settings.json
+models\
+```
+
+设置、窗口位置和自定义模型都会保存在程序目录。删除 `portable` 文件后恢复使用 `%APPDATA%\BongoCat`。程序目录需要具有写入权限。
+
+```powershell
+New-Item -ItemType File -Name portable
 ```
 
 ## 从上一代迁移
@@ -116,6 +134,15 @@ resources/right-keys/*.png
 ```
 
 旧版游戏手柄图层名 `LeftTrigger` / `LeftTrigger2` 与新版 `LeftShoulder` / `LeftTrigger` 都能识别。
+
+## 性能优化
+
+- 模型三角形、遮罩栅格化、背景与图标的逐行合成使用 Rayon 多核并行。
+- 带透明区域的按键/图标图层只处理实际可见边界，不再扫描整张 612×354 画布。
+- 只在输入、弹簧动画、眨眼、悬停渐隐或窗口/设置发生变化时重新渲染；空闲时保留上一帧。
+- 遮罩快照在同一个遮罩范围内共享，避免为每个部件复制整屏遮罩。
+- 本机 Release 基准：612×354 场景约从 82 ms/帧降到 29–31 ms/帧；真空闲 CPU 约 10%。
+- 可运行 `cargo test --release --bin bongo-cat benchmark_render_frames -- --ignored --nocapture` 复测。
 
 ## 实现说明
 
