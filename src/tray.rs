@@ -186,6 +186,6 @@ pub struct AppTray;
 
 #[cfg(not(target_os = "windows"))]
 pub fn create(_shared: Arc<Shared>) -> Option<AppTray> {
-    let _ = autostart::is_enabled();
+    let _ = crate::autostart::is_enabled();
     None
 }
