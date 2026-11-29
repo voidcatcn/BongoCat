@@ -12,7 +12,7 @@ use rune::{
 };
 
 use crate::autostart;
-use crate::config::{ModelChoice, Settings, models_dir};
+use crate::config::{MAX_FPS, MAX_SCALE, MIN_FPS, MIN_SCALE, ModelChoice, Settings, models_dir};
 use crate::importer;
 use crate::render::{CatRenderer, SceneKind, VisualState};
 use crate::shared::{InputKind, KeyOverlay, Shared};
@@ -24,6 +24,7 @@ pub const SETTINGS_HEIGHT: f32 = 700.0;
 
 const APP_TITLE: TextStyle = TextStyle::new(20.0, 650.0);
 const SECTION_TITLE: TextStyle = TextStyle::new(12.0, 600.0);
+const MAX_RENDER_SCALE: f32 = 1.5;
 
 pub struct PetWindow {
     shared: Arc<Shared>,
@@ -54,6 +55,7 @@ pub struct PetWindow {
     applied_scale: f32,
     loaded_custom_path: Option<PathBuf>,
     last_render_signature: Option<RenderSignature>,
+    last_render_at: Option<f64>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -75,6 +77,14 @@ struct RenderSignature {
     height: u32,
     custom_model_path: Option<PathBuf>,
     overlays: Vec<KeyOverlay>,
+}
+
+fn frame_interval(fps_limit: u32) -> f64 {
+    1.0 / fps_limit.clamp(MIN_FPS, MAX_FPS) as f64
+}
+
+fn render_due(now: f64, last_render_at: Option<f64>, fps_limit: u32) -> bool {
+    last_render_at.is_none_or(|last| now - last >= frame_interval(fps_limit))
 }
 
 fn visual_key(value: f32) -> i32 {
@@ -119,6 +129,7 @@ impl PetWindow {
             applied_scale: settings.scale,
             loaded_custom_path: settings.custom_model_path,
             last_render_signature: None,
+            last_render_at: None,
         })
     }
 }
@@ -326,7 +337,8 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     state.right_stick += (right_target - state.right_stick) * smoothing;
 
     let opacity = state.debug_opacity.unwrap_or(state.opacity);
-    let scale = tx.scale().clamp(0.5, 2.0) * state.settings.scale;
+    let scale =
+        (tx.scale().clamp(0.5, 2.0) * state.settings.scale).clamp(MIN_SCALE, MAX_RENDER_SCALE);
     let width = (PET_BASE_WIDTH * scale).round() as u32;
     let height = (PET_BASE_HEIGHT * scale).round() as u32;
     let overlays = state
@@ -364,7 +376,10 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
         overlays: overlays.clone(),
     };
     let should_render = force_render || state.last_render_signature.as_ref() != Some(&signature);
-    if should_render {
+    let interval = frame_interval(state.settings.fps_limit);
+    let draw_now = should_render && render_due(now, state.last_render_at, state.settings.fps_limit);
+    if draw_now {
+        state.last_render_at = Some(now);
         match state
             .renderer
             .render(width, height, now as f32, dt, &visual, &overlays)
@@ -390,7 +405,12 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
         }
     }
     tx.wake_after(if should_render {
-        Duration::from_secs_f64(1.0 / 30.0)
+        if draw_now {
+            Duration::from_secs_f64(interval)
+        } else {
+            let last = state.last_render_at.unwrap_or(now);
+            Duration::from_secs_f64((interval - (now - last)).max(0.001))
+        }
     } else {
         Duration::from_millis(50)
     });
@@ -607,14 +627,35 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
             theme,
             accent,
         ))
+        .child(toggle_row(
+            "always-on-top",
+            "始终置顶",
+            "让猫咪保持在其他窗口上方，快捷键 Ctrl+Alt+T",
+            state.settings.always_on_top,
+            ToggleField::AlwaysOnTop,
+            theme,
+            accent,
+        ))
         .child(slider_row(SliderRow {
             key: "size-slider",
-            title: "猫咪大小",
+            title: "猫咪大小（25–300%）",
             value_text: format!("{:.0}%", state.settings.scale * 100.0),
-            value: ((state.settings.scale - 0.5) / 1.1).clamp(0.0, 1.0),
+            value: ((state.settings.scale - MIN_SCALE) / (MAX_SCALE - MIN_SCALE)).clamp(0.0, 1.0),
             theme,
             accent,
             on_live: set_model_scale,
+            on_commit: persist,
+        }))
+        .child(slider_row(SliderRow {
+            key: "fps-slider",
+            title: "帧率上限（10–144）",
+            value_text: format!("{} FPS", state.settings.fps_limit),
+            value: (state.settings.fps_limit.saturating_sub(MIN_FPS) as f32
+                / (MAX_FPS - MIN_FPS) as f32)
+                .clamp(0.0, 1.0),
+            theme,
+            accent,
+            on_live: set_fps_limit,
             on_commit: persist,
         }))
         .child(toggle_row(
@@ -662,16 +703,7 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
             accent,
             on_live: set_global_opacity,
             on_commit: persist,
-        }))
-        .child(toggle_row(
-            "always-on-top",
-            "始终置顶",
-            "让猫咪保持在其他窗口上方",
-            state.settings.always_on_top,
-            ToggleField::AlwaysOnTop,
-            theme,
-            accent,
-        ));
+        }));
 
     let input_card = card(theme)
         .key("input-card")
@@ -929,7 +961,7 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
                 ),
         )
         .child(
-            text("Ctrl+Alt+B 设置 · K/M/G 键鼠柄 · H 猫咪")
+            text("Ctrl+Alt+B 设置 · K/M/G 输入 · T 置顶 · H 猫咪")
                 .key("shortcut-hint")
                 .w_full()
                 .align(Align::Center)
@@ -978,7 +1010,7 @@ fn settings_poll(state: &mut SettingsWindow, _now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
 
-    tx.wake_after(Duration::from_millis(250));
+    tx.wake_after(Duration::from_millis(100));
     changed
 }
 
@@ -1264,8 +1296,15 @@ fn set_model_choice(state: &mut SettingsWindowState, choice: ModelChoice) {
     persist(state);
 }
 
+fn set_fps_limit(state: &mut SettingsWindowState, value: f32) {
+    let span = (MAX_FPS - MIN_FPS) as f32;
+    state.settings.fps_limit = (MIN_FPS as f32 + value.clamp(0.0, 1.0) * span).round() as u32;
+    sync_settings(state);
+}
+
 fn set_model_scale(state: &mut SettingsWindowState, value: f32) {
-    state.settings.scale = (0.5 + value.clamp(0.0, 1.0) * 1.1).clamp(0.5, 1.6);
+    state.settings.scale =
+        (MIN_SCALE + value.clamp(0.0, 1.0) * (MAX_SCALE - MIN_SCALE)).clamp(MIN_SCALE, MAX_SCALE);
     sync_settings(state);
 }
 
@@ -1511,10 +1550,7 @@ pub fn build_windows(
     shared: Arc<Shared>,
     displays: &[rune::Display],
     start_hidden: bool,
-) -> anyhow::Result<(
-    rune::WindowSpec<PetWindow>,
-    rune::WindowSpec<SettingsWindow>,
-)> {
+) -> anyhow::Result<rune::WindowSpec<PetWindow>> {
     let settings = shared.settings();
     let display = displays
         .iter()
@@ -1535,7 +1571,7 @@ pub fn build_windows(
 
     let pet = PetWindow::new(Arc::clone(&shared))?;
     let pet_state = Arc::clone(&shared);
-    let pet_spec = rune::WindowSpec::new(
+    let mut pet_spec = rune::WindowSpec::new(
         "pet",
         rune::AppSpec {
             title: "BongoCat",
@@ -1543,7 +1579,7 @@ pub fn build_windows(
                 PET_BASE_WIDTH * settings.scale,
                 PET_BASE_HEIGHT * settings.scale,
             ),
-            min_size: Some((PET_BASE_WIDTH * 0.5, PET_BASE_HEIGHT * 0.5)),
+            min_size: Some((PET_BASE_WIDTH * MIN_SCALE, PET_BASE_HEIGHT * MIN_SCALE)),
             init: pet_panic_init,
             view: pet_view,
             scenes: &[
@@ -1570,8 +1606,8 @@ pub fn build_windows(
             visible: true,
             position: Some(position),
             physical_size: None,
-            min_size: Some((PET_BASE_WIDTH * 0.5, PET_BASE_HEIGHT * 0.5)),
-            max_size: Some((PET_BASE_WIDTH * 1.6, PET_BASE_HEIGHT * 1.6)),
+            min_size: Some((PET_BASE_WIDTH * MIN_SCALE, PET_BASE_HEIGHT * MIN_SCALE)),
+            max_size: Some((PET_BASE_WIDTH * MAX_SCALE, PET_BASE_HEIGHT * MAX_SCALE)),
             resizable: false,
         }
         .windows(
@@ -1622,7 +1658,27 @@ pub fn build_windows(
         }
     });
 
-    Ok((pet_spec, settings_spec))
+    let (_settings_app, _settings_window_handle) = pet_spec.app.window(settings_spec);
+    let pet_app = pet_spec.app.handle();
+    shared.set_pet_waker(Arc::new(move || pet_app.wake()));
+
+    Ok(pet_spec)
 }
 
 type SettingsWindowState = SettingsWindow;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_throttle_honors_the_selected_fps_limit() {
+        assert!(render_due(0.0, None, 60));
+        assert!(!render_due(0.010, Some(0.0), 60));
+        assert!(render_due(0.017, Some(0.0), 60));
+        assert!(!render_due(0.050, Some(0.0), 10));
+        assert!(render_due(0.101, Some(0.0), 10));
+        assert_eq!(frame_interval(1), 1.0 / MIN_FPS as f64);
+        assert_eq!(frame_interval(1_000), 1.0 / MAX_FPS as f64);
+    }
+}

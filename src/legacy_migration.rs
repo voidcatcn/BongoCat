@@ -5,7 +5,7 @@ use anyhow::{Result, anyhow};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::config::{ModelChoice, Settings, models_dir};
+use crate::config::{MAX_SCALE, MIN_SCALE, ModelChoice, Settings, models_dir};
 use crate::importer;
 
 const LEGACY_SETTINGS_FORMAT: &str = "bongocat/settings";
@@ -170,7 +170,7 @@ pub fn migrate(mut settings: Settings, source: &LegacySource) -> Result<Migratio
     }
     let mut imported_model = None;
     if let Some(session) = &source.session {
-        settings.scale = (session.window.scale_percent as f32 / 100.0).clamp(0.5, 1.6);
+        settings.scale = (session.window.scale_percent as f32 / 100.0).clamp(MIN_SCALE, MAX_SCALE);
         settings.opacity = (session.window.opacity_percent as f32 / 100.0).clamp(0.01, 1.0);
         if let Some(position) = session.window.position {
             settings.position = Some((position.x, position.y));

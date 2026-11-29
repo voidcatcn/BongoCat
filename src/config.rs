@@ -6,6 +6,11 @@ use serde::{Deserialize, Serialize};
 const DEFAULT_HOVER_OPACITY: f32 = 0.14;
 const DEFAULT_FADE_MS: u32 = 360;
 const DEFAULT_IDLE_HIDE_DELAY_MS: u32 = 60_000;
+pub const MIN_SCALE: f32 = 0.25;
+pub const MAX_SCALE: f32 = 3.0;
+pub const MIN_FPS: u32 = 10;
+pub const MAX_FPS: u32 = 144;
+const DEFAULT_FPS: u32 = 60;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -34,6 +39,7 @@ pub struct Settings {
     pub mirror_pointer_y: bool,
     pub always_on_top: bool,
     pub scale: f32,
+    pub fps_limit: u32,
     pub position: Option<(i32, i32)>,
     pub model_choice: ModelChoice,
     pub custom_model_path: Option<PathBuf>,
@@ -63,6 +69,7 @@ impl Default for Settings {
             mirror_pointer_y: false,
             always_on_top: true,
             scale: 0.88,
+            fps_limit: DEFAULT_FPS,
             position: None,
             model_choice: ModelChoice::Auto,
             custom_model_path: None,
@@ -106,7 +113,8 @@ impl Settings {
         self.fade_ms = self.fade_ms.clamp(80, 2_000);
         self.idle_hide_delay_ms = self.idle_hide_delay_ms.clamp(5_000, 600_000);
         self.opacity = self.opacity.clamp(0.01, 1.0);
-        self.scale = self.scale.clamp(0.5, 1.6);
+        self.scale = self.scale.clamp(MIN_SCALE, MAX_SCALE);
+        self.fps_limit = self.fps_limit.clamp(MIN_FPS, MAX_FPS);
         self.gamepad_dead_zone = self.gamepad_dead_zone.clamp(0.0, 0.9);
         if self.model_choice == ModelChoice::Custom
             && !self
@@ -185,6 +193,29 @@ mod tests {
         );
         std::fs::remove_dir_all(root).ok();
     }
+
+    #[test]
+    fn model_scale_accepts_the_full_supported_range() {
+        let mut settings = Settings::default();
+        settings.scale = 0.1;
+        settings.clamp();
+        assert_eq!(settings.scale, MIN_SCALE);
+        settings.scale = 8.0;
+        settings.clamp();
+        assert_eq!(settings.scale, MAX_SCALE);
+    }
+
+    #[test]
+    fn frame_limit_is_clamped_to_the_supported_range() {
+        let mut settings = Settings::default();
+        settings.fps_limit = 1;
+        settings.clamp();
+        assert_eq!(settings.fps_limit, MIN_FPS);
+        settings.fps_limit = 1_000;
+        settings.clamp();
+        assert_eq!(settings.fps_limit, MAX_FPS);
+    }
+
     #[test]
     fn older_settings_files_gain_legacy_input_defaults() {
         let mut settings: Settings = serde_json::from_str("{}").expect("empty settings");

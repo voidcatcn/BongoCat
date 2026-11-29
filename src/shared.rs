@@ -83,6 +83,7 @@ pub struct Shared {
     edit_mode: AtomicBool,
     toggle_settings: AtomicBool,
     pet_window: Mutex<Option<WindowHandle>>,
+    pet_waker: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     settings_window: Mutex<Option<WindowHandle>>,
     settings_visible: AtomicBool,
     pet_visible: AtomicBool,
@@ -117,6 +118,7 @@ impl Shared {
             edit_mode: AtomicBool::new(false),
             toggle_settings: AtomicBool::new(false),
             pet_window: Mutex::new(None),
+            pet_waker: Mutex::new(None),
             settings_window: Mutex::new(None),
             settings_visible: AtomicBool::new(true),
             pet_visible: AtomicBool::new(true),
@@ -134,6 +136,17 @@ impl Shared {
 
     pub fn settings_version(&self) -> u64 {
         self.settings_version.load(Ordering::Acquire)
+    }
+
+    pub fn set_pet_waker(&self, waker: Arc<dyn Fn() + Send + Sync>) {
+        *lock(&self.pet_waker) = Some(waker);
+    }
+
+    pub fn wake_pet(&self) {
+        let waker = lock(&self.pet_waker).clone();
+        if let Some(waker) = waker {
+            waker();
+        }
     }
 
     pub fn update_settings(&self, update: impl FnOnce(&mut Settings)) -> Settings {
@@ -200,7 +213,12 @@ impl Shared {
     }
 
     pub fn release_keyboard(&self, id: &'static str) {
-        lock(&self.pressed).remove(&ControlId::Keyboard(id));
+        if lock(&self.pressed)
+            .remove(&ControlId::Keyboard(id))
+            .is_some()
+        {
+            self.wake_pet();
+        }
     }
 
     pub fn press_gamepad(&self, id: &'static str, asset: &'static str, side: KeySide) {
@@ -210,11 +228,17 @@ impl Shared {
     }
 
     pub fn release_gamepad(&self, id: &'static str) {
-        lock(&self.pressed).remove(&ControlId::Gamepad(id));
+        if lock(&self.pressed)
+            .remove(&ControlId::Gamepad(id))
+            .is_some()
+        {
+            self.wake_pet();
+        }
     }
 
     pub fn clear_gamepad(&self) {
         self.clear_held(InputKind::Gamepad);
+        self.wake_pet();
     }
 
     fn press_held(&self, id: ControlId, asset: &'static str, side: KeySide, kind: InputKind) {
@@ -282,10 +306,12 @@ impl Shared {
 
     pub fn pulse_left(&self, amount: u32) {
         self.left_hits.fetch_add(amount, Ordering::Relaxed);
+        self.wake_pet();
     }
 
     pub fn pulse_right(&self, amount: u32) {
         self.right_hits.fetch_add(amount, Ordering::Relaxed);
+        self.wake_pet();
     }
 
     fn pulse(&self, side: KeySide) {
@@ -303,9 +329,17 @@ impl Shared {
     }
 
     pub fn set_mouse_position(&self, x: i32, y: i32) {
+        let changed = !self.mouse_seen.load(Ordering::Acquire)
+            || self.mouse_x.load(Ordering::Relaxed) != x
+            || self.mouse_y.load(Ordering::Relaxed) != y;
+        if !changed {
+            return;
+        }
         self.mouse_x.store(x, Ordering::Relaxed);
         self.mouse_y.store(y, Ordering::Relaxed);
         self.mouse_seen.store(true, Ordering::Release);
+        self.touch_activity();
+        self.wake_pet();
     }
 
     pub fn mouse_position(&self) -> Option<(i32, i32)> {
@@ -321,6 +355,7 @@ impl Shared {
         if kind == InputKind::Idle || self.input_allowed(kind) {
             self.last_input.store(kind as u8, Ordering::Release);
             self.touch_activity();
+            self.wake_pet();
         }
     }
 
@@ -341,12 +376,21 @@ impl Shared {
 
     pub fn set_gamepad_sticks(&self, left: (f32, f32), right: (f32, f32)) {
         let scale = |value: f32| (value.clamp(-1.0, 1.0) * 1_000_000.0).round() as i32;
-        self.gamepad_left_x.store(scale(left.0), Ordering::Relaxed);
-        self.gamepad_left_y.store(scale(left.1), Ordering::Relaxed);
-        self.gamepad_right_x
-            .store(scale(right.0), Ordering::Relaxed);
-        self.gamepad_right_y
-            .store(scale(right.1), Ordering::Relaxed);
+        let values = [scale(left.0), scale(left.1), scale(right.0), scale(right.1)];
+        let previous = [
+            self.gamepad_left_x.load(Ordering::Relaxed),
+            self.gamepad_left_y.load(Ordering::Relaxed),
+            self.gamepad_right_x.load(Ordering::Relaxed),
+            self.gamepad_right_y.load(Ordering::Relaxed),
+        ];
+        if values == previous {
+            return;
+        }
+        self.gamepad_left_x.store(values[0], Ordering::Relaxed);
+        self.gamepad_left_y.store(values[1], Ordering::Relaxed);
+        self.gamepad_right_x.store(values[2], Ordering::Relaxed);
+        self.gamepad_right_y.store(values[3], Ordering::Relaxed);
+        self.wake_pet();
     }
 
     pub fn gamepad_sticks(&self) -> ((f32, f32), (f32, f32)) {
@@ -363,10 +407,12 @@ impl Shared {
 
     pub fn set_edit_mode(&self, enabled: bool) {
         self.edit_mode.store(enabled, Ordering::Release);
+        self.wake_pet();
     }
 
     pub fn request_settings_toggle(&self) {
         self.toggle_settings.store(true, Ordering::Release);
+        self.wake_pet();
     }
 
     pub fn take_settings_toggle(&self) -> bool {
@@ -477,6 +523,24 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_changes_wake_the_pet_but_unchanged_sticks_do_not() {
+        let shared = Shared::new(Settings::default());
+        let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&wakes);
+        shared.set_pet_waker(Arc::new(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        }));
+
+        shared.set_last_input(InputKind::Keyboard);
+        shared.set_mouse_position(120, 80);
+        let after_input = wakes.load(Ordering::Relaxed);
+        assert!(after_input >= 2);
+
+        shared.set_gamepad_sticks((0.0, 0.0), (0.0, 0.0));
+        assert_eq!(wakes.load(Ordering::Relaxed), after_input);
+    }
 
     #[test]
     fn compatibility_mode_keeps_one_key_per_hand() {

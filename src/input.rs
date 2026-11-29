@@ -20,6 +20,7 @@ enum HotkeyAction {
     Keyboard,
     Pointer,
     Gamepad,
+    AlwaysOnTop,
     Cat,
 }
 
@@ -170,7 +171,7 @@ fn listen_keyboard_and_mouse(shared: Arc<Shared>) {
     let mut control_left = false;
     let mut control_right = false;
     let mut alt_down = false;
-    let mut hotkey_down = [false; 5];
+    let mut hotkey_down = [false; 6];
 
     let result = rdev::listen(move |event| match event.event_type {
         EventType::KeyPress(key) => {
@@ -225,6 +226,11 @@ fn listen_keyboard_and_mouse(shared: Arc<Shared>) {
             }
             shared.set_last_input(InputKind::Pointer);
         }
+        EventType::ButtonRelease(_) => {
+            if shared.input_allowed(InputKind::Pointer) {
+                shared.set_last_input(InputKind::Pointer);
+            }
+        }
         EventType::Wheel { delta_x, delta_y } if delta_x != 0 || delta_y != 0 => {
             if !shared.input_allowed(InputKind::Pointer) {
                 return;
@@ -235,9 +241,6 @@ fn listen_keyboard_and_mouse(shared: Arc<Shared>) {
         }
         EventType::MouseMove { x, y } => {
             shared.set_mouse_position(x as i32, y as i32);
-            if shared.input_allowed(InputKind::Pointer) {
-                shared.touch_activity();
-            }
         }
         _ => {}
     });
@@ -253,6 +256,17 @@ fn perform_hotkey(shared: &Shared, action: HotkeyAction) {
         HotkeyAction::Keyboard => toggle_input(shared, InputKind::Keyboard),
         HotkeyAction::Pointer => toggle_input(shared, InputKind::Pointer),
         HotkeyAction::Gamepad => toggle_input(shared, InputKind::Gamepad),
+        HotkeyAction::AlwaysOnTop => {
+            let settings = shared.update_settings(|settings| {
+                settings.always_on_top = !settings.always_on_top;
+            });
+            if let Some(window) = shared.pet_window() {
+                window.set_always_on_top(settings.always_on_top);
+            }
+            if let Err(error) = shared.save_settings() {
+                eprintln!("保存置顶设置失败: {error}");
+            }
+        }
         HotkeyAction::Cat => shared.toggle_pet(),
     }
 }
@@ -275,6 +289,7 @@ fn hotkey_action(key: Key) -> Option<HotkeyAction> {
         Key::KeyK => Some(HotkeyAction::Keyboard),
         Key::KeyM => Some(HotkeyAction::Pointer),
         Key::KeyG => Some(HotkeyAction::Gamepad),
+        Key::KeyT => Some(HotkeyAction::AlwaysOnTop),
         Key::KeyH => Some(HotkeyAction::Cat),
         _ => None,
     }
@@ -492,6 +507,10 @@ fn apply_dead_zone(x: f32, y: f32, dead_zone: f32) -> (f32, f32) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn topmost_hotkey_is_registered() {
+        assert_eq!(hotkey_action(Key::KeyT), Some(HotkeyAction::AlwaysOnTop));
+    }
     #[test]
     fn keyboard_block_uses_the_left_paw_and_arrows_use_the_right() {
         assert_eq!(

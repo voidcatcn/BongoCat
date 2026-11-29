@@ -60,11 +60,9 @@ fn main() {
     };
 
     rune::run_windows(move |displays| {
-        let (pet, settings) =
-            build_windows(shared.clone(), displays, start_hidden).unwrap_or_else(|error| {
-                panic!("无法创建 BongoCat 窗口: {error:#}");
-            });
-        vec![pet.boxed(), settings.boxed()]
+        let pet = build_windows(shared.clone(), displays, start_hidden)
+            .unwrap_or_else(|error| panic!("无法创建 BongoCat 窗口: {error:#}"));
+        vec![pet.boxed()]
     });
 }
 
