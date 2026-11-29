@@ -500,7 +500,7 @@ dependencies = [
  "anyhow",
  "auto-launch",
  "gilrs",
- "glam",
+ "glam 0.34.3",
  "image",
  "inox2d",
  "mint-core",
@@ -1243,6 +1243,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8babf46d4c1c9d92deac9f7be466f76dfc4482b6452fc5024b5e8daf6ffeb3ee"
 
 [[package]]
+name = "glam"
+version = "0.34.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
+
+[[package]]
 name = "glow"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1556,7 +1562,7 @@ name = "inox2d"
 version = "0.3.0"
 source = "git+https://github.com/Inochi2D/inox2d.git?rev=d4dd9dd7f16b775042cbda44370570abf9a8cf81#d4dd9dd7f16b775042cbda44370570abf9a8cf81"
 dependencies = [
- "glam",
+ "glam 0.29.3",
  "image",
  "indextree",
  "json",
