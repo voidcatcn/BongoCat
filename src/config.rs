@@ -10,6 +10,9 @@ pub const MIN_SCALE: f32 = 0.25;
 pub const MAX_SCALE: f32 = 3.0;
 pub const MIN_FPS: u32 = 10;
 pub const MAX_FPS: u32 = 144;
+pub const MIN_RENDER_QUALITY: u32 = 50;
+pub const MAX_RENDER_QUALITY: u32 = 200;
+const DEFAULT_RENDER_QUALITY: u32 = 100;
 const DEFAULT_FPS: u32 = 60;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -40,6 +43,7 @@ pub struct Settings {
     pub always_on_top: bool,
     pub scale: f32,
     pub fps_limit: u32,
+    pub render_quality: u32,
     pub position: Option<(i32, i32)>,
     pub model_choice: ModelChoice,
     pub custom_model_path: Option<PathBuf>,
@@ -50,6 +54,7 @@ pub struct Settings {
     pub show_all_pressed_keys: bool,
     pub gamepad_dead_zone: f32,
     pub autostart: bool,
+    pub auto_check_updates: bool,
     pub legacy_migration_version: u32,
 }
 
@@ -70,6 +75,7 @@ impl Default for Settings {
             always_on_top: true,
             scale: 0.88,
             fps_limit: DEFAULT_FPS,
+            render_quality: DEFAULT_RENDER_QUALITY,
             position: None,
             model_choice: ModelChoice::Auto,
             custom_model_path: None,
@@ -80,6 +86,7 @@ impl Default for Settings {
             show_all_pressed_keys: false,
             gamepad_dead_zone: 0.18,
             autostart: false,
+            auto_check_updates: true,
             legacy_migration_version: 0,
         }
     }
@@ -115,6 +122,9 @@ impl Settings {
         self.opacity = self.opacity.clamp(0.01, 1.0);
         self.scale = self.scale.clamp(MIN_SCALE, MAX_SCALE);
         self.fps_limit = self.fps_limit.clamp(MIN_FPS, MAX_FPS);
+        self.render_quality = self
+            .render_quality
+            .clamp(MIN_RENDER_QUALITY, MAX_RENDER_QUALITY);
         self.gamepad_dead_zone = self.gamepad_dead_zone.clamp(0.0, 0.9);
         if self.model_choice == ModelChoice::Custom
             && !self
@@ -216,6 +226,16 @@ mod tests {
         assert_eq!(settings.fps_limit, MAX_FPS);
     }
 
+    #[test]
+    fn render_quality_is_clamped_to_the_supported_range() {
+        let mut settings = Settings::default();
+        settings.render_quality = 1;
+        settings.clamp();
+        assert_eq!(settings.render_quality, MIN_RENDER_QUALITY);
+        settings.render_quality = 1_000;
+        settings.clamp();
+        assert_eq!(settings.render_quality, MAX_RENDER_QUALITY);
+    }
     #[test]
     fn older_settings_files_gain_legacy_input_defaults() {
         let mut settings: Settings = serde_json::from_str("{}").expect("empty settings");

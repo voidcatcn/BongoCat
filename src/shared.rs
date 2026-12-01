@@ -262,6 +262,14 @@ impl Shared {
         self.set_last_input(kind);
     }
 
+    pub fn held_sides(&self) -> (bool, bool) {
+        let pressed = lock(&self.pressed);
+        (
+            pressed.values().any(|key| key.side == KeySide::Left),
+            pressed.values().any(|key| key.side == KeySide::Right),
+        )
+    }
+
     pub fn pressed_overlays(&self, show_all: bool) -> Vec<KeyOverlay> {
         let pressed = lock(&self.pressed);
         let mut overlays = Vec::new();
@@ -540,6 +548,15 @@ mod tests {
 
         shared.set_gamepad_sticks((0.0, 0.0), (0.0, 0.0));
         assert_eq!(wakes.load(Ordering::Relaxed), after_input);
+    }
+
+    #[test]
+    fn held_sides_tracks_keyboard_press_and_release() {
+        let shared = Shared::new(Settings::default());
+        shared.press_keyboard("KeyA", "KeyA", KeySide::Left);
+        assert_eq!(shared.held_sides(), (true, false));
+        shared.release_keyboard("KeyA");
+        assert_eq!(shared.held_sides(), (false, false));
     }
 
     #[test]

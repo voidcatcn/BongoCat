@@ -768,10 +768,7 @@ fn parameter_overrides(state: &VisualState, elapsed: f32) -> HashMap<&'static st
             values.insert("鼠标Y", Vec2::new(state.pointer.y * 30.0, 0.0));
             values.insert("鼠标左键按下", Vec2::new(state.left_paw, 0.0));
             values.insert("鼠标右键按下", Vec2::new(state.right_paw, 0.0));
-            values.insert(
-                "键盘按下",
-                Vec2::new(state.left_paw.max(state.right_paw), 0.0),
-            );
+            values.insert("键盘按下", Vec2::new(state.left_paw, 0.0));
             values.insert(
                 "角度",
                 Vec2::new(state.pointer.x * 30.0, state.pointer.y * 30.0),
@@ -1261,6 +1258,16 @@ mod tests {
                 "{scene:?} should render visible pixels"
             );
         }
+    }
+
+    #[test]
+    fn right_mouse_input_does_not_hold_the_standard_keyboard_paw() {
+        let mut state = visual(SceneKind::Standard);
+        state.left_paw = 0.0;
+        state.right_paw = 1.0;
+        let values = parameter_overrides(&state, 0.0);
+        assert_eq!(values["键盘按下"].x, 0.0);
+        assert_eq!(values["鼠标右键按下"].x, 1.0);
     }
 
     #[test]

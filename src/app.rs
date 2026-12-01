@@ -12,10 +12,14 @@ use rune::{
 };
 
 use crate::autostart;
-use crate::config::{MAX_FPS, MAX_SCALE, MIN_FPS, MIN_SCALE, ModelChoice, Settings, models_dir};
+use crate::config::{
+    MAX_FPS, MAX_RENDER_QUALITY, MAX_SCALE, MIN_FPS, MIN_RENDER_QUALITY, MIN_SCALE, ModelChoice,
+    Settings, models_dir,
+};
 use crate::importer;
 use crate::render::{CatRenderer, SceneKind, VisualState};
 use crate::shared::{InputKind, KeyOverlay, Shared};
+use crate::update::{self, UpdateInfo};
 
 pub const PET_BASE_WIDTH: f32 = 612.0;
 pub const PET_BASE_HEIGHT: f32 = 354.0;
@@ -49,6 +53,7 @@ pub struct PetWindow {
     last_time: Option<f64>,
     revision: u64,
     drag_origin: Option<(i32, i32)>,
+    drag_pointer_origin: Option<(i32, i32)>,
     debug_paws: Option<(f32, f32)>,
     debug_wave: Option<f32>,
     debug_opacity: Option<f32>,
@@ -87,6 +92,34 @@ fn render_due(now: f64, last_render_at: Option<f64>, fps_limit: u32) -> bool {
     last_render_at.is_none_or(|last| now - last >= frame_interval(fps_limit))
 }
 
+fn render_scale_for(display_scale: f32, model_scale: f32, render_quality: u32) -> f32 {
+    let quality = render_quality.clamp(MIN_RENDER_QUALITY, MAX_RENDER_QUALITY) as f32 / 100.0;
+    (display_scale.clamp(0.5, 2.0) * model_scale)
+        .max(quality)
+        .min(MAX_RENDER_SCALE * quality)
+}
+
+fn pointer_from_bounds(mouse_x: i32, mouse_y: i32, bounds: ((i32, i32), (u32, u32))) -> glam::Vec2 {
+    let ((left, top), (width, height)) = bounds;
+    let width = width.max(1) as f32;
+    let height = height.max(1) as f32;
+    glam::Vec2::new(
+        ((mouse_x - left) as f32 / width * 2.0 - 1.0).clamp(-1.0, 1.0),
+        (1.0 - (mouse_y - top) as f32 / height * 2.0).clamp(-1.0, 1.0),
+    )
+}
+
+fn dragged_position(
+    origin: (i32, i32),
+    pointer_origin: (i32, i32),
+    pointer: (i32, i32),
+) -> (i32, i32) {
+    (
+        origin.0 + pointer.0 - pointer_origin.0,
+        origin.1 + pointer.1 - pointer_origin.1,
+    )
+}
+
 fn visual_key(value: f32) -> i32 {
     (value * 4096.0).round() as i32
 }
@@ -123,6 +156,7 @@ impl PetWindow {
             last_time: None,
             revision: 0,
             drag_origin: None,
+            drag_pointer_origin: None,
             debug_paws: None,
             debug_wave: None,
             debug_opacity: None,
@@ -247,23 +281,28 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
         .unwrap_or(0.0);
     state.last_time = Some(now);
 
+    let mouse_position = state.shared.mouse_position();
     let mut pointer = glam::Vec2::ZERO;
     let mut pointer_inside = false;
-    if let (Some(window), Some((mouse_x, mouse_y))) =
-        (has_pet_window.as_ref(), state.shared.mouse_position())
+    if let (Some(window), Some((mouse_x, mouse_y))) = (has_pet_window.as_ref(), mouse_position)
         && let Some(placement) = window.placement()
     {
         let (left, top) = placement.content_position;
-        let width = placement.content_size.0.max(1) as f32;
-        let height = placement.content_size.1.max(1) as f32;
-        pointer = glam::Vec2::new(
-            ((mouse_x - left) as f32 / width * 2.0 - 1.0).clamp(-1.0, 1.0),
-            (1.0 - (mouse_y - top) as f32 / height * 2.0).clamp(-1.0, 1.0),
-        );
         pointer_inside = mouse_x >= left
             && mouse_y >= top
             && mouse_x < left + placement.content_size.0 as i32
             && mouse_y < top + placement.content_size.1 as i32;
+        let display_bounds = placement
+            .display
+            .unwrap_or((placement.content_position, placement.content_size));
+        pointer = pointer_from_bounds(mouse_x, mouse_y, display_bounds);
+
+        if let (Some(origin), Some(pointer_origin)) = (state.drag_origin, state.drag_pointer_origin)
+        {
+            let position = dragged_position(origin, pointer_origin, (mouse_x, mouse_y));
+            window.set_position(position);
+            state.settings.position = Some(position);
+        }
     }
 
     if pointer_inside && state.settings.fade_on_hover && !state.edit_mode {
@@ -317,14 +356,15 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
         state.right_pulse.kick(now);
     }
 
+    let (left_held, right_held) = state.shared.held_sides();
     let left_paw = state
         .debug_paws
         .map(|paws| paws.0)
-        .unwrap_or_else(|| state.left_pulse.update(now, dt));
+        .unwrap_or_else(|| state.left_pulse.update(now, dt, left_held));
     let right_paw = state
         .debug_paws
         .map(|paws| paws.1)
-        .unwrap_or_else(|| state.right_pulse.update(now, dt));
+        .unwrap_or_else(|| state.right_pulse.update(now, dt, right_held));
 
     let input_kind = state.shared.last_input();
     let scene = SceneKind::from_choice(state.settings.model_choice, input_kind);
@@ -337,8 +377,11 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     state.right_stick += (right_target - state.right_stick) * smoothing;
 
     let opacity = state.debug_opacity.unwrap_or(state.opacity);
-    let scale =
-        (tx.scale().clamp(0.5, 2.0) * state.settings.scale).clamp(MIN_SCALE, MAX_RENDER_SCALE);
+    let scale = render_scale_for(
+        tx.scale(),
+        state.settings.scale,
+        state.settings.render_quality,
+    );
     let width = (PET_BASE_WIDTH * scale).round() as u32;
     let height = (PET_BASE_HEIGHT * scale).round() as u32;
     let overlays = state
@@ -428,24 +471,25 @@ fn pet_drag(state: &mut PetWindow, drag: &mut Drag, _tx: &mut Tx) {
     match drag.phase {
         Phase::Down => {
             state.drag_origin = window.placement().map(|placement| placement.position);
+            state.drag_pointer_origin = state.shared.mouse_position();
         }
-        Phase::Move | Phase::Up => {
+        Phase::Move => {}
+        Phase::Up => {
             let Some(origin) = state.drag_origin else {
                 return;
             };
-            let scale = window.scale().unwrap_or(1.0) as f32;
-            let position = (
-                origin.0 + (drag.dx * scale).round() as i32,
-                origin.1 + (drag.dy * scale).round() as i32,
-            );
+            let position = state
+                .shared
+                .mouse_position()
+                .zip(state.drag_pointer_origin)
+                .map(|(pointer, pointer_origin)| dragged_position(origin, pointer_origin, pointer))
+                .unwrap_or(origin);
             window.set_position(position);
-
-            if drag.phase == Phase::Up {
-                state.drag_origin = None;
-                state.settings.position = Some(position);
-                state.shared.replace_settings(state.settings.clone());
-                persist_shared(&state.shared);
-            }
+            state.drag_origin = None;
+            state.drag_pointer_origin = None;
+            state.settings.position = Some(position);
+            state.shared.replace_settings(state.settings.clone());
+            persist_shared(&state.shared);
         }
     }
 }
@@ -473,6 +517,26 @@ fn pet_scene_hover(state: &mut PetWindow) {
     state.debug_opacity = Some(0.18);
 }
 
+enum UpdateStatus {
+    Idle,
+    Checking,
+    UpToDate,
+    Available,
+    Error(String),
+}
+
+impl UpdateStatus {
+    fn label(&self) -> String {
+        match self {
+            Self::Idle => "尚未检查更新".to_owned(),
+            Self::Checking => "正在检查更新…".to_owned(),
+            Self::UpToDate => "当前已是最新版本".to_owned(),
+            Self::Available => "发现新版本，可下载更新".to_owned(),
+            Self::Error(error) => format!("检查更新失败：{error}"),
+        }
+    }
+}
+
 pub struct SettingsWindow {
     shared: Arc<Shared>,
     settings: Settings,
@@ -480,6 +544,9 @@ pub struct SettingsWindow {
     status: InputKind,
     import_receiver: Option<Receiver<Result<importer::ImportResult, String>>>,
     import_status: Option<String>,
+    update_receiver: Option<Receiver<Result<Option<UpdateInfo>, String>>>,
+    update_status: UpdateStatus,
+    update_info: Option<UpdateInfo>,
     system_status: Option<String>,
     legacy_available: bool,
     icon: rune::Pixels,
@@ -489,16 +556,43 @@ impl SettingsWindow {
     pub fn new(shared: Arc<Shared>) -> Self {
         let settings = shared.settings();
         let status = shared.last_input();
-        Self {
+        let mut state = Self {
             shared,
             settings,
             settings_version: 0,
             status,
             import_receiver: None,
             import_status: None,
+            update_receiver: None,
+            update_status: UpdateStatus::Idle,
+            update_info: None,
             system_status: None,
             legacy_available: crate::legacy_migration::detect().is_some(),
             icon: rendered_icon_pixels(),
+        };
+        if state.settings.auto_check_updates && !rune::is_headless() {
+            state.start_update_check();
+        }
+        state
+    }
+
+    fn start_update_check(&mut self) {
+        if self.update_receiver.is_some() {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        self.update_receiver = Some(receiver);
+        self.update_status = UpdateStatus::Checking;
+        self.update_info = None;
+        let spawn = thread::Builder::new()
+            .name("bongo-update-check".to_owned())
+            .spawn(move || {
+                let result = update::check().map_err(|error| format!("{error:#}"));
+                let _ = sender.send(result);
+            });
+        if let Err(error) = spawn {
+            self.update_receiver = None;
+            self.update_status = UpdateStatus::Error(format!("无法启动更新检查线程：{error}"));
         }
     }
 }
@@ -656,6 +750,21 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
             theme,
             accent,
             on_live: set_fps_limit,
+            on_commit: persist,
+        }))
+        .child(slider_row(SliderRow {
+            key: "render-quality-slider",
+            title: "渲染精度（50–200%）",
+            value_text: format!("{}%", state.settings.render_quality),
+            value: (state
+                .settings
+                .render_quality
+                .saturating_sub(MIN_RENDER_QUALITY) as f32
+                / (MAX_RENDER_QUALITY - MIN_RENDER_QUALITY) as f32)
+                .clamp(0.0, 1.0),
+            theme,
+            accent,
+            on_live: set_render_quality,
             on_commit: persist,
         }))
         .child(toggle_row(
@@ -821,6 +930,45 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
             on_commit: persist,
         }));
 
+    let update_status = if let Some(info) = &state.update_info {
+        format!(
+            "发现新版本 v{}，当前版本 v{}（{}）",
+            info.latest_version,
+            env!("CARGO_PKG_VERSION"),
+            if info.accelerated {
+                "中国镜像"
+            } else {
+                "GitHub 直连"
+            }
+        )
+    } else {
+        state.update_status.label()
+    };
+    let mut update_actions = row().key("update-actions").w_full().gap(10.0).child(
+        action_button(
+            "check-update",
+            "检查更新",
+            false,
+            theme,
+            accent,
+            start_update_check,
+        )
+        .grow(1.0),
+    );
+    if state.update_info.is_some() {
+        update_actions = update_actions.child(
+            action_button(
+                "download-update",
+                "下载更新",
+                true,
+                theme,
+                accent,
+                download_update,
+            )
+            .grow(1.0),
+        );
+    }
+
     let system_card = card(theme)
         .key("system-card")
         .child(section_title("系统", theme))
@@ -833,6 +981,23 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
             theme,
             accent,
         ))
+        .child(toggle_row(
+            "auto-check-updates",
+            "自动检查更新",
+            "启动时检查新版本，中国系统区域自动使用 gh.meali.top 镜像",
+            state.settings.auto_check_updates,
+            ToggleField::AutoCheckUpdates,
+            theme,
+            accent,
+        ))
+        .child(update_actions)
+        .child(
+            text(update_status)
+                .w_full()
+                .wrap()
+                .font(type_::LABEL)
+                .color(theme.text_secondary),
+        )
         .child(
             action_button(
                 "legacy-migration",
@@ -1010,6 +1175,33 @@ fn settings_poll(state: &mut SettingsWindow, _now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
 
+    let update = state
+        .update_receiver
+        .as_ref()
+        .and_then(|receiver| match receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Disconnected) => Some(Err("更新检查线程意外结束".to_owned())),
+            Err(TryRecvError::Empty) => None,
+        });
+    if let Some(result) = update {
+        state.update_receiver = None;
+        match result {
+            Ok(Some(info)) => {
+                state.update_info = Some(info);
+                state.update_status = UpdateStatus::Available;
+            }
+            Ok(None) => {
+                state.update_info = None;
+                state.update_status = UpdateStatus::UpToDate;
+            }
+            Err(error) => {
+                state.update_info = None;
+                state.update_status = UpdateStatus::Error(error);
+            }
+        }
+        changed = true;
+    }
+
     tx.wake_after(Duration::from_millis(100));
     changed
 }
@@ -1068,6 +1260,7 @@ enum ToggleField {
     ShowAllKeys,
     IdleHide,
     Autostart,
+    AutoCheckUpdates,
 }
 
 fn toggle_row(
@@ -1296,6 +1489,13 @@ fn set_model_choice(state: &mut SettingsWindowState, choice: ModelChoice) {
     persist(state);
 }
 
+fn set_render_quality(state: &mut SettingsWindowState, value: f32) {
+    let span = (MAX_RENDER_QUALITY - MIN_RENDER_QUALITY) as f32;
+    state.settings.render_quality =
+        (MIN_RENDER_QUALITY as f32 + value.clamp(0.0, 1.0) * span).round() as u32;
+    sync_settings(state);
+}
+
 fn set_fps_limit(state: &mut SettingsWindowState, value: f32) {
     let span = (MAX_FPS - MIN_FPS) as f32;
     state.settings.fps_limit = (MIN_FPS as f32 + value.clamp(0.0, 1.0) * span).round() as u32;
@@ -1306,6 +1506,21 @@ fn set_model_scale(state: &mut SettingsWindowState, value: f32) {
     state.settings.scale =
         (MIN_SCALE + value.clamp(0.0, 1.0) * (MAX_SCALE - MIN_SCALE)).clamp(MIN_SCALE, MAX_SCALE);
     sync_settings(state);
+}
+
+fn start_update_check(state: &mut SettingsWindowState, tx: &mut Tx) {
+    state.start_update_check();
+    tx.instant();
+}
+
+fn download_update(state: &mut SettingsWindowState, tx: &mut Tx) {
+    let Some(info) = state.update_info.as_ref() else {
+        return;
+    };
+    if let Err(error) = tx.open_url(&info.download_url) {
+        state.update_status = UpdateStatus::Error(error.to_string());
+        tx.instant();
+    }
 }
 
 fn start_legacy_migration(state: &mut SettingsWindowState, tx: &mut Tx) {
@@ -1448,6 +1663,19 @@ fn toggle_field(state: &mut SettingsWindowState, field: ToggleField) {
                 Err(error) => eprintln!("切换开机自启动失败: {error:#}"),
             }
         }
+        ToggleField::AutoCheckUpdates => {
+            state.settings.auto_check_updates = !state.settings.auto_check_updates;
+            sync_settings(state);
+            persist(state);
+            if state.settings.auto_check_updates
+                && !matches!(
+                    state.update_status,
+                    UpdateStatus::Checking | UpdateStatus::Available
+                )
+            {
+                state.start_update_check();
+            }
+        }
     }
 }
 fn apply_click_through(state: &SettingsWindowState) {
@@ -1525,12 +1753,16 @@ struct PawPulse {
 impl PawPulse {
     fn kick(&mut self, now: f64) {
         self.target = 1.0;
-        self.hold_until = now + 0.065;
+        self.hold_until = now + 0.045;
         self.value = self.value.max(0.68);
     }
 
-    fn update(&mut self, now: f64, dt: f32) -> f32 {
-        if now >= self.hold_until {
+    fn update(&mut self, now: f64, dt: f32, held: bool) -> f32 {
+        if held {
+            self.target = 1.0;
+            self.hold_until = now + 0.045;
+            self.value = self.value.max(0.68);
+        } else if now >= self.hold_until {
             self.target = 0.0;
         }
         let stiffness = 190.0;
@@ -1680,5 +1912,50 @@ mod tests {
         assert!(render_due(0.101, Some(0.0), 10));
         assert_eq!(frame_interval(1), 1.0 / MIN_FPS as f64);
         assert_eq!(frame_interval(1_000), 1.0 / MAX_FPS as f64);
+    }
+
+    #[test]
+    fn pointer_tracks_the_whole_display_instead_of_the_pet_window() {
+        let bounds = ((0, 0), (1920, 1080));
+        let top_centre = pointer_from_bounds(960, 0, bounds);
+        assert!(top_centre.x.abs() < 1e-6);
+        assert!((top_centre.y - 1.0).abs() < 1e-6);
+        let bottom_left = pointer_from_bounds(0, 1080, bounds);
+        assert!((bottom_left.x + 1.0).abs() < 1e-6);
+        assert!((bottom_left.y + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn drag_uses_physical_pointer_delta() {
+        assert_eq!(
+            dragged_position((100, 120), (500, 600), (548, 630)),
+            (148, 150)
+        );
+    }
+
+    #[test]
+    fn render_quality_supersamples_small_models_and_scales_large_models() {
+        assert!((render_scale_for(1.0, 0.25, 100) - 1.0).abs() < 1e-6);
+        assert!((render_scale_for(1.0, 3.0, 100) - MAX_RENDER_SCALE).abs() < 1e-6);
+        assert!((render_scale_for(1.0, 3.0, 200) - 3.0).abs() < 1e-6);
+        assert!((render_scale_for(1.0, 0.25, 50) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn inactive_paw_returns_to_rest_while_the_other_side_keeps_typing() {
+        let mut released = PawPulse::default();
+        released.kick(0.0);
+        let mut now = 0.05;
+        for _ in 0..120 {
+            released.update(now, 1.0 / 60.0, false);
+            now += 1.0 / 60.0;
+        }
+        assert!(released.value < 0.01);
+
+        let mut held = PawPulse::default();
+        for frame in 0..60 {
+            held.update(frame as f64 / 60.0, 1.0 / 60.0, true);
+        }
+        assert!(held.value > 0.8);
     }
 }

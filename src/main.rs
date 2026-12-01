@@ -14,6 +14,7 @@ mod render;
 mod rig;
 mod shared;
 mod tray;
+mod update;
 
 use app::build_windows;
 use config::Settings;
