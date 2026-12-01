@@ -18,7 +18,7 @@ glam = "0.29"
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
 inox2d = { git = "https://github.com/Inochi2D/inox2d.git", rev = "d4dd9dd7f16b775042cbda44370570abf9a8cf81" }
 mint-core = { git = "https://github.com/InsanityLabs/MINT_Moc3_INochi_Translator.git", rev = "b2be6b3a89f89b3119531f887e470e6759bafe30", package = "mint-core" }
-rfd = { version = "0.17", default-features = false, features = ["xdg-portal", "wayland"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 rayon = "1.10"
 rdev = "0.5.3"
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "a781228377ff30e0335d26a5ed57d6c16e78d3c0", default-features = false, features = ["accessibility", "dbus", "embedded-fonts", "metal-backend", "segmenter-dictionaries"] }
