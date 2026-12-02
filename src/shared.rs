@@ -1,11 +1,15 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rune::WindowHandle;
 
 use crate::config::Settings;
+
+const OVERLAY_FULL: Duration = Duration::from_millis(120);
+const OVERLAY_FADE: Duration = Duration::from_millis(160);
+const OVERLAY_TTL: Duration = Duration::from_millis(280);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
@@ -48,6 +52,7 @@ pub enum KeySide {
 pub struct KeyOverlay {
     pub asset: &'static str,
     pub side: KeySide,
+    pub opacity: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +61,23 @@ struct HeldKey {
     side: KeySide,
     kind: InputKind,
     order: u64,
+}
+
+#[derive(Clone, Debug)]
+struct RecentKey {
+    asset: &'static str,
+    side: KeySide,
+    kind: InputKind,
+    order: u64,
+    at: Instant,
+}
+
+#[derive(Clone, Copy)]
+struct OverlayCandidate {
+    asset: &'static str,
+    side: KeySide,
+    order: u64,
+    opacity: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -89,6 +111,7 @@ pub struct Shared {
     pet_visible: AtomicBool,
     quit_requested: AtomicBool,
     pressed: Mutex<HashMap<ControlId, HeldKey>>,
+    recent: Mutex<Vec<RecentKey>>,
     press_sequence: AtomicU64,
     started: Instant,
     last_activity_ms: AtomicU64,
@@ -124,6 +147,7 @@ impl Shared {
             pet_visible: AtomicBool::new(true),
             quit_requested: AtomicBool::new(false),
             pressed: Mutex::new(HashMap::new()),
+            recent: Mutex::new(Vec::new()),
             press_sequence: AtomicU64::new(0),
             started: Instant::now(),
             last_activity_ms: AtomicU64::new(0),
@@ -257,6 +281,22 @@ impl Shared {
             },
         );
         drop(pressed);
+        {
+            let mut recent = lock(&self.recent);
+            let now = Instant::now();
+            recent.retain(|key| now.duration_since(key.at) < OVERLAY_TTL);
+            recent.push(RecentKey {
+                asset,
+                side,
+                kind,
+                order,
+                at: now,
+            });
+            if recent.len() > 64 {
+                let overflow = recent.len() - 64;
+                recent.drain(..overflow);
+            }
+        }
 
         self.pulse(side);
         self.set_last_input(kind);
@@ -271,38 +311,51 @@ impl Shared {
     }
 
     pub fn pressed_overlays(&self, show_all: bool) -> Vec<KeyOverlay> {
+        let now = Instant::now();
         let pressed = lock(&self.pressed);
-        let mut overlays = Vec::new();
+        let mut recent = lock(&self.recent);
+        recent.retain(|key| now.saturating_duration_since(key.at) < OVERLAY_TTL);
+
+        let mut candidates = Vec::new();
+        for key in pressed.values() {
+            push_candidate(&mut candidates, key.asset, key.side, key.order, u8::MAX);
+        }
+        for key in recent.iter() {
+            let opacity = overlay_opacity(now.saturating_duration_since(key.at));
+            if opacity > 0 {
+                push_candidate(&mut candidates, key.asset, key.side, key.order, opacity);
+            }
+        }
 
         if show_all {
-            let mut keys = pressed.values().cloned().collect::<Vec<_>>();
-            keys.sort_by_key(|key| key.order);
-            let overflow = keys.len().saturating_sub(64);
-            for key in keys.into_iter().skip(overflow) {
-                push_unique(&mut overlays, key.side, key.asset);
-            }
-            return overlays;
+            candidates.sort_by_key(|key| key.order);
+            let overflow = candidates.len().saturating_sub(64);
+            return candidates
+                .into_iter()
+                .skip(overflow)
+                .map(KeyOverlay::from)
+                .collect();
         }
 
-        let latest_left = pressed
-            .values()
+        let latest_left = candidates
+            .iter()
             .filter(|key| key.side == KeySide::Left)
             .max_by_key(|key| key.order);
-        let latest_right = pressed
-            .values()
+        let latest_right = candidates
+            .iter()
             .filter(|key| key.side == KeySide::Right)
             .max_by_key(|key| key.order);
-        if let Some(key) = latest_left {
-            push_unique(&mut overlays, key.side, key.asset);
-        }
-        if let Some(key) = latest_right {
-            push_unique(&mut overlays, key.side, key.asset);
-        }
-        overlays
+        [latest_left, latest_right]
+            .into_iter()
+            .flatten()
+            .copied()
+            .map(KeyOverlay::from)
+            .collect()
     }
 
     fn clear_held(&self, kind: InputKind) {
         lock(&self.pressed).retain(|_, key| key.kind != kind);
+        lock(&self.recent).retain(|key| key.kind != kind);
     }
 
     fn clear_last_input(&self, kind: InputKind) {
@@ -513,12 +566,50 @@ impl Shared {
     }
 }
 
-fn push_unique(overlays: &mut Vec<KeyOverlay>, side: KeySide, asset: &'static str) {
-    if !overlays
-        .iter()
-        .any(|overlay| overlay.side == side && overlay.asset == asset)
+fn overlay_opacity(age: Duration) -> u8 {
+    if age <= OVERLAY_FULL {
+        u8::MAX
+    } else if age >= OVERLAY_TTL {
+        0
+    } else {
+        let fade_age = age.saturating_sub(OVERLAY_FULL).as_secs_f32();
+        let fade = OVERLAY_FADE.as_secs_f32().max(f32::EPSILON);
+        ((1.0 - fade_age / fade).clamp(0.0, 1.0) * f32::from(u8::MAX)).round() as u8
+    }
+}
+
+fn push_candidate(
+    candidates: &mut Vec<OverlayCandidate>,
+    asset: &'static str,
+    side: KeySide,
+    order: u64,
+    opacity: u8,
+) {
+    if let Some(existing) = candidates
+        .iter_mut()
+        .find(|key| key.side == side && key.asset == asset)
     {
-        overlays.push(KeyOverlay { asset, side });
+        if opacity > existing.opacity {
+            existing.opacity = opacity;
+        }
+        existing.order = existing.order.max(order);
+    } else {
+        candidates.push(OverlayCandidate {
+            asset,
+            side,
+            order,
+            opacity,
+        });
+    }
+}
+
+impl From<OverlayCandidate> for KeyOverlay {
+    fn from(value: OverlayCandidate) -> Self {
+        Self {
+            asset: value.asset,
+            side: value.side,
+            opacity: value.opacity,
+        }
     }
 }
 
@@ -560,6 +651,22 @@ mod tests {
     }
 
     #[test]
+    fn fast_key_tap_keeps_an_overlay_before_fading() {
+        let shared = Shared::new(Settings::default());
+        shared.press_keyboard("KeyA", "KeyA", KeySide::Left);
+        shared.release_keyboard("KeyA");
+        let overlays = shared.pressed_overlays(false);
+        assert_eq!(overlays.len(), 1);
+        assert_eq!(overlays[0].asset, "KeyA");
+        assert_eq!(overlays[0].opacity, u8::MAX);
+        assert_eq!(overlay_opacity(Duration::ZERO), u8::MAX);
+        assert_eq!(overlay_opacity(OVERLAY_FULL), u8::MAX);
+        let mid_fade = overlay_opacity(OVERLAY_FULL + OVERLAY_FADE / 2);
+        assert!(mid_fade > 0 && mid_fade < u8::MAX);
+        assert_eq!(overlay_opacity(OVERLAY_TTL), 0);
+    }
+
+    #[test]
     fn compatibility_mode_keeps_one_key_per_hand() {
         let shared = Shared::new(Settings::default());
         shared.press_keyboard("KeyA", "KeyA", KeySide::Left);
@@ -571,11 +678,13 @@ mod tests {
             vec![
                 KeyOverlay {
                     asset: "KeyB",
-                    side: KeySide::Left
+                    side: KeySide::Left,
+                    opacity: u8::MAX
                 },
                 KeyOverlay {
                     asset: "LeftArrow",
-                    side: KeySide::Right
+                    side: KeySide::Right,
+                    opacity: u8::MAX
                 }
             ]
         );

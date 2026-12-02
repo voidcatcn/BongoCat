@@ -1753,14 +1753,14 @@ struct PawPulse {
 impl PawPulse {
     fn kick(&mut self, now: f64) {
         self.target = 1.0;
-        self.hold_until = now + 0.045;
+        self.hold_until = now + 0.12;
         self.value = self.value.max(0.68);
     }
 
     fn update(&mut self, now: f64, dt: f32, held: bool) -> f32 {
         if held {
             self.target = 1.0;
-            self.hold_until = now + 0.045;
+            self.hold_until = now + 0.12;
             self.value = self.value.max(0.68);
         } else if now >= self.hold_until {
             self.target = 0.0;

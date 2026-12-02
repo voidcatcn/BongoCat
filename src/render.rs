@@ -328,8 +328,16 @@ impl Canvas {
     }
 
     fn draw_bitmap(&mut self, bitmap: &Bitmap) {
+        self.draw_bitmap_opacity(bitmap, 1.0);
+    }
+
+    fn draw_bitmap_opacity(&mut self, bitmap: &Bitmap, opacity: f32) {
         let (left, top, width, height) = bitmap.bounds;
         if width == 0 || height == 0 || bitmap.width == 0 || bitmap.height == 0 {
+            return;
+        }
+        let opacity = opacity.clamp(0.0, 1.0);
+        if opacity <= f32::EPSILON {
             return;
         }
         let canvas_width = self.width;
@@ -354,19 +362,19 @@ impl Canvas {
             for x in dest_left..dest_right {
                 let u = x as f32 / u_denominator;
                 let color = sample_bilinear(bitmap, u, v);
-                if bitmap.opaque {
-                    target_row[x as usize * 4..x as usize * 4 + 4].copy_from_slice(&color);
+                let alpha = (if bitmap.opaque { 1.0 } else { color[3] }).clamp(0.0, 1.0) * opacity;
+                if alpha <= f32::EPSILON {
+                    continue;
+                }
+                let index = x as usize * 4;
+                let pixel = &mut target_row[index..index + 4];
+                if bitmap.opaque && alpha >= 1.0 - f32::EPSILON {
+                    pixel.copy_from_slice(&color);
                 } else {
-                    let alpha = color[3].clamp(0.0, 1.0);
-                    if alpha <= f32::EPSILON {
-                        continue;
-                    }
                     let inverse = 1.0 - alpha;
-                    let index = x as usize * 4;
-                    let pixel = &mut target_row[index..index + 4];
-                    pixel[0] = color[0] + pixel[0] * inverse;
-                    pixel[1] = color[1] + pixel[1] * inverse;
-                    pixel[2] = color[2] + pixel[2] * inverse;
+                    pixel[0] = color[0] * opacity + pixel[0] * inverse;
+                    pixel[1] = color[1] * opacity + pixel[1] * inverse;
+                    pixel[2] = color[2] * opacity + pixel[2] * inverse;
                     pixel[3] = alpha + pixel[3] * inverse;
                 }
             }
@@ -744,7 +752,8 @@ impl CatRenderer {
                     continue;
                 }
                 if let Some(bitmap) = key_images.get(overlay) {
-                    self.canvas.draw_bitmap(bitmap);
+                    self.canvas
+                        .draw_bitmap_opacity(bitmap, f32::from(overlay.opacity) / 255.0);
                 }
             }
         }
@@ -1235,6 +1244,7 @@ mod tests {
         let overlay = KeyOverlay {
             asset: "KeyA",
             side: KeySide::Left,
+            opacity: u8::MAX,
         };
         let start = Instant::now();
         for _ in 0..200 {
@@ -1322,6 +1332,7 @@ mod tests {
                 &[KeyOverlay {
                     asset: "KeyA",
                     side: KeySide::Left,
+                    opacity: u8::MAX,
                 }],
             )
             .expect("custom key overlay frame");
@@ -1364,6 +1375,7 @@ mod tests {
         let overlay = KeyOverlay {
             asset: "KeyA",
             side: KeySide::Left,
+            opacity: u8::MAX,
         };
         let pressed = renderer
             .render(306, 177, 0.0, 0.0, &visual(SceneKind::Keyboard), &[overlay])
@@ -1374,6 +1386,52 @@ mod tests {
             .filter(|(left, right)| left != right)
             .count();
         assert!(diff > 0, "a held key should draw its artwork");
+    }
+
+    #[test]
+    fn fading_key_overlay_is_weaker_than_a_full_overlay() {
+        let mut renderer = CatRenderer::new().expect("renderer should initialize");
+        let idle = renderer
+            .render(306, 177, 0.0, 0.0, &visual(SceneKind::Keyboard), &[])
+            .expect("idle frame");
+        let full = renderer
+            .render(
+                306,
+                177,
+                0.0,
+                0.0,
+                &visual(SceneKind::Keyboard),
+                &[KeyOverlay {
+                    asset: "KeyA",
+                    side: KeySide::Left,
+                    opacity: u8::MAX,
+                }],
+            )
+            .expect("full overlay frame");
+        let half = renderer
+            .render(
+                306,
+                177,
+                0.0,
+                0.0,
+                &visual(SceneKind::Keyboard),
+                &[KeyOverlay {
+                    asset: "KeyA",
+                    side: KeySide::Left,
+                    opacity: 128,
+                }],
+            )
+            .expect("half overlay frame");
+        let difference = |frame: &[u8]| {
+            idle.iter()
+                .zip(frame)
+                .map(|(left, right)| u64::from(left.abs_diff(*right)))
+                .sum::<u64>()
+        };
+        let full_difference = difference(&full);
+        let half_difference = difference(&half);
+        assert!(half_difference > 0);
+        assert!(half_difference < full_difference);
     }
 
     #[test]
