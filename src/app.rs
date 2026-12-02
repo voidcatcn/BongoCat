@@ -29,6 +29,7 @@ pub const SETTINGS_HEIGHT: f32 = 700.0;
 const APP_TITLE: TextStyle = TextStyle::new(20.0, 650.0);
 const SECTION_TITLE: TextStyle = TextStyle::new(12.0, 600.0);
 const MAX_RENDER_SCALE: f32 = 1.5;
+const INPUT_IDLE_RETURN_SECONDS: f32 = 0.7;
 
 pub struct PetWindow {
     shared: Arc<Shared>,
@@ -97,6 +98,18 @@ fn render_scale_for(display_scale: f32, model_scale: f32, render_quality: u32) -
     (display_scale.clamp(0.5, 2.0) * model_scale)
         .max(quality)
         .min(MAX_RENDER_SCALE * quality)
+}
+
+fn should_return_to_idle(
+    input_kind: InputKind,
+    left_held: bool,
+    right_held: bool,
+    idle_seconds: f32,
+) -> bool {
+    input_kind != InputKind::Idle
+        && !left_held
+        && !right_held
+        && idle_seconds >= INPUT_IDLE_RETURN_SECONDS
 }
 
 fn overlays_for_scene(shared: &Shared, scene: SceneKind, show_all: bool) -> Vec<KeyOverlay> {
@@ -365,6 +378,16 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     }
 
     let (left_held, right_held) = state.shared.held_sides();
+    let mut input_kind = state.shared.last_input();
+    if should_return_to_idle(
+        input_kind,
+        left_held,
+        right_held,
+        state.shared.idle_seconds(),
+    ) {
+        state.shared.set_last_input(InputKind::Idle);
+        input_kind = InputKind::Idle;
+    }
     let left_paw = state
         .debug_paws
         .map(|paws| paws.0)
@@ -374,7 +397,6 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
         .map(|paws| paws.1)
         .unwrap_or_else(|| state.right_pulse.update(now, dt, right_held));
 
-    let input_kind = state.shared.last_input();
     let scene = SceneKind::from_choice(state.settings.model_choice, input_kind);
     let (left_stick, right_stick) = state.shared.gamepad_sticks();
     let left_target = glam::Vec2::new(left_stick.0, left_stick.1);
@@ -1908,6 +1930,34 @@ type SettingsWindowState = SettingsWindow;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_scene_returns_to_idle_after_keys_are_released() {
+        assert!(should_return_to_idle(
+            InputKind::Keyboard,
+            false,
+            false,
+            INPUT_IDLE_RETURN_SECONDS
+        ));
+        assert!(!should_return_to_idle(
+            InputKind::Keyboard,
+            true,
+            false,
+            INPUT_IDLE_RETURN_SECONDS
+        ));
+        assert!(!should_return_to_idle(
+            InputKind::Keyboard,
+            false,
+            false,
+            INPUT_IDLE_RETURN_SECONDS - 0.01
+        ));
+        assert!(!should_return_to_idle(
+            InputKind::Idle,
+            false,
+            false,
+            INPUT_IDLE_RETURN_SECONDS
+        ));
+    }
 
     #[test]
     fn builtin_models_use_only_their_model_hands() {
