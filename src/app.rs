@@ -99,6 +99,14 @@ fn render_scale_for(display_scale: f32, model_scale: f32, render_quality: u32) -
         .min(MAX_RENDER_SCALE * quality)
 }
 
+fn overlays_for_scene(shared: &Shared, scene: SceneKind, show_all: bool) -> Vec<KeyOverlay> {
+    if scene == SceneKind::Custom {
+        shared.pressed_overlays(show_all)
+    } else {
+        Vec::new()
+    }
+}
+
 fn pointer_from_bounds(mouse_x: i32, mouse_y: i32, bounds: ((i32, i32), (u32, u32))) -> glam::Vec2 {
     let ((left, top), (width, height)) = bounds;
     let width = width.max(1) as f32;
@@ -384,9 +392,7 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     );
     let width = (PET_BASE_WIDTH * scale).round() as u32;
     let height = (PET_BASE_HEIGHT * scale).round() as u32;
-    let overlays = state
-        .shared
-        .pressed_overlays(state.settings.show_all_pressed_keys);
+    let overlays = overlays_for_scene(&state.shared, scene, state.settings.show_all_pressed_keys);
     let wave = state.debug_wave.unwrap_or(0.0);
     let visual = VisualState {
         scene,
@@ -1902,6 +1908,19 @@ type SettingsWindowState = SettingsWindow;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builtin_models_use_only_their_model_hands() {
+        let shared = Shared::new(Settings::default());
+        shared.press_keyboard("KeyA", "KeyA", crate::shared::KeySide::Left);
+        assert!(overlays_for_scene(&shared, SceneKind::Standard, false).is_empty());
+        assert!(overlays_for_scene(&shared, SceneKind::Keyboard, false).is_empty());
+        assert!(overlays_for_scene(&shared, SceneKind::Gamepad, false).is_empty());
+        assert_eq!(
+            overlays_for_scene(&shared, SceneKind::Custom, false).len(),
+            1
+        );
+    }
 
     #[test]
     fn render_throttle_honors_the_selected_fps_limit() {
