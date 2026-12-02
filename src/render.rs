@@ -31,7 +31,7 @@ pub enum SceneKind {
 impl SceneKind {
     pub fn from_input(kind: InputKind) -> Self {
         match kind {
-            InputKind::Keyboard => Self::Keyboard,
+            InputKind::Keyboard => Self::Standard,
             InputKind::Gamepad => Self::Gamepad,
             _ => Self::Standard,
         }
@@ -1289,6 +1289,10 @@ mod tests {
         assert_eq!(
             SceneKind::from_choice(ModelChoice::Keyboard, InputKind::Pointer),
             SceneKind::Keyboard
+        );
+        assert_eq!(
+            SceneKind::from_choice(ModelChoice::Auto, InputKind::Keyboard),
+            SceneKind::Standard
         );
         assert_eq!(
             SceneKind::from_choice(ModelChoice::Auto, InputKind::Gamepad),
