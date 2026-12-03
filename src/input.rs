@@ -239,7 +239,7 @@ fn listen_keyboard_and_mouse(shared: Arc<Shared>) {
             shared.pulse_right(1);
             shared.set_last_input(InputKind::Pointer);
         }
-        EventType::MouseMove { x, y } => {
+        EventType::MouseMove { x, y } if shared.mouse_tracking_enabled() || shared.edit_mode() => {
             shared.set_mouse_position(x as i32, y as i32);
         }
         _ => {}
@@ -441,36 +441,36 @@ fn poll_gamepad(shared: Arc<Shared>) {
             continue;
         };
 
+        let enabled = shared.input_allowed(InputKind::Gamepad);
         if previous_gamepad != Some(id) {
             previous_gamepad = Some(id);
-            shared.clear_gamepad();
+            if enabled {
+                shared.clear_gamepad();
+            }
             previous.fill(false);
         }
 
-        let enabled = shared.input_allowed(InputKind::Gamepad);
-        let gamepad = gilrs.gamepad(id);
+        if !enabled {
+            previous.fill(false);
+            shared.set_gamepad_sticks((0.0, 0.0), (0.0, 0.0));
+            thread::sleep(Duration::from_millis(250));
+            continue;
+        }
 
+        let gamepad = gilrs.gamepad(id);
         for (index, (button, binding)) in PAD_BUTTONS.iter().copied().enumerate() {
             let pressed = gamepad.is_pressed(button);
             if pressed != previous[index] {
                 previous[index] = pressed;
                 if pressed {
-                    if enabled {
-                        shared.press_gamepad(binding.id, binding.asset, binding.side);
-                    }
+                    shared.press_gamepad(binding.id, binding.asset, binding.side);
                 } else {
                     shared.release_gamepad(binding.id);
                 }
             }
         }
 
-        if !enabled {
-            shared.set_gamepad_sticks((0.0, 0.0), (0.0, 0.0));
-            thread::sleep(Duration::from_millis(16));
-            continue;
-        }
-
-        let dead_zone = shared.settings().gamepad_dead_zone;
+        let dead_zone = shared.gamepad_dead_zone();
         let left = apply_dead_zone(
             gamepad.value(Axis::LeftStickX),
             gamepad.value(Axis::LeftStickY),

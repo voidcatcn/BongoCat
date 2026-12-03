@@ -76,11 +76,13 @@ pub struct Shared {
     mouse_x: AtomicI32,
     mouse_y: AtomicI32,
     mouse_seen: AtomicBool,
+    mouse_tracking_enabled: AtomicBool,
     last_input: AtomicU8,
     gamepad_left_x: AtomicI32,
     gamepad_left_y: AtomicI32,
     gamepad_right_x: AtomicI32,
     gamepad_right_y: AtomicI32,
+    gamepad_dead_zone: AtomicU32,
     edit_mode: AtomicBool,
     toggle_settings: AtomicBool,
     pet_window: Mutex<Option<WindowHandle>>,
@@ -101,6 +103,8 @@ impl Shared {
         let keyboard_enabled = !settings.ignore_keyboard;
         let pointer_enabled = !settings.ignore_pointer;
         let gamepad_enabled = !settings.ignore_gamepad;
+        let mouse_tracking_enabled = !settings.ignore_pointer || settings.fade_on_hover;
+        let gamepad_dead_zone = settings.gamepad_dead_zone.to_bits();
         Arc::new(Self {
             settings: Mutex::new(settings),
             settings_version: AtomicU64::new(1),
@@ -113,11 +117,13 @@ impl Shared {
             mouse_x: AtomicI32::new(0),
             mouse_y: AtomicI32::new(0),
             mouse_seen: AtomicBool::new(false),
+            mouse_tracking_enabled: AtomicBool::new(mouse_tracking_enabled),
             last_input: AtomicU8::new(InputKind::Idle as u8),
             gamepad_left_x: AtomicI32::new(0),
             gamepad_left_y: AtomicI32::new(0),
             gamepad_right_x: AtomicI32::new(0),
             gamepad_right_y: AtomicI32::new(0),
+            gamepad_dead_zone: AtomicU32::new(gamepad_dead_zone),
             edit_mode: AtomicBool::new(false),
             toggle_settings: AtomicBool::new(false),
             pet_window: Mutex::new(None),
@@ -173,8 +179,14 @@ impl Shared {
             .store(!settings.ignore_keyboard, Ordering::Release);
         self.pointer_enabled
             .store(!settings.ignore_pointer, Ordering::Release);
+        self.mouse_tracking_enabled.store(
+            !settings.ignore_pointer || settings.fade_on_hover,
+            Ordering::Release,
+        );
         self.gamepad_enabled
             .store(!settings.ignore_gamepad, Ordering::Release);
+        self.gamepad_dead_zone
+            .store(settings.gamepad_dead_zone.to_bits(), Ordering::Relaxed);
 
         if keyboard_disabled {
             self.clear_held(InputKind::Keyboard);
@@ -371,6 +383,10 @@ impl Shared {
         self.wake_pet();
     }
 
+    pub fn mouse_tracking_enabled(&self) -> bool {
+        self.mouse_tracking_enabled.load(Ordering::Acquire)
+    }
+
     pub fn mouse_position(&self) -> Option<(i32, i32)> {
         self.mouse_seen.load(Ordering::Acquire).then(|| {
             (
@@ -420,6 +436,10 @@ impl Shared {
         self.gamepad_right_x.store(values[2], Ordering::Relaxed);
         self.gamepad_right_y.store(values[3], Ordering::Relaxed);
         self.wake_pet();
+    }
+
+    pub fn gamepad_dead_zone(&self) -> f32 {
+        f32::from_bits(self.gamepad_dead_zone.load(Ordering::Relaxed))
     }
 
     pub fn gamepad_sticks(&self) -> ((f32, f32), (f32, f32)) {
@@ -569,6 +589,27 @@ mod tests {
 
         shared.set_gamepad_sticks((0.0, 0.0), (0.0, 0.0));
         assert_eq!(wakes.load(Ordering::Relaxed), after_input);
+    }
+
+    #[test]
+    fn mouse_tracking_stops_when_pointer_and_hover_are_disabled() {
+        let shared = Shared::new(Settings::default());
+        assert!(shared.mouse_tracking_enabled());
+        shared.update_settings(|settings| {
+            settings.ignore_pointer = true;
+            settings.fade_on_hover = true;
+        });
+        assert!(shared.mouse_tracking_enabled());
+        shared.update_settings(|settings| settings.fade_on_hover = false);
+        assert!(!shared.mouse_tracking_enabled());
+    }
+
+    #[test]
+    fn gamepad_dead_zone_is_available_without_cloning_settings() {
+        let shared = Shared::new(Settings::default());
+        assert!((shared.gamepad_dead_zone() - 0.18).abs() < f32::EPSILON);
+        shared.update_settings(|settings| settings.gamepad_dead_zone = 0.4);
+        assert!((shared.gamepad_dead_zone() - 0.4).abs() < f32::EPSILON);
     }
 
     #[test]

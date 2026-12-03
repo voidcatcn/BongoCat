@@ -46,15 +46,6 @@ impl SceneKind {
             ModelChoice::Custom => Self::Custom,
         }
     }
-
-    fn builtin_index(self) -> Option<usize> {
-        match self {
-            Self::Standard => Some(0),
-            Self::Keyboard => Some(1),
-            Self::Gamepad => Some(2),
-            Self::Custom => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -310,22 +301,6 @@ impl SceneBundle {
             rig,
             textures,
             canvas,
-        })
-    }
-}
-
-struct Backgrounds {
-    images: [Bitmap; 3],
-}
-
-impl Backgrounds {
-    fn new() -> Result<Self> {
-        Ok(Self {
-            images: [
-                Bitmap::from_png(include_bytes!("../assets/backgrounds/standard.png"))?,
-                Bitmap::from_png(include_bytes!("../assets/backgrounds/keyboard.png"))?,
-                Bitmap::from_png(include_bytes!("../assets/backgrounds/gamepad.png"))?,
-            ],
         })
     }
 }
@@ -688,57 +663,49 @@ impl Canvas {
     }
 }
 
-pub struct CatRenderer {
-    scenes: [SceneBundle; 3],
-    backgrounds: Backgrounds,
-    keyboard_keys: KeyImageBank,
-    gamepad_keys: KeyImageBank,
-    custom_scene: Option<SceneBundle>,
-    custom_background: Bitmap,
-    custom_keys: KeyImageBank,
-    custom_path: Option<PathBuf>,
-    canvas: Canvas,
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RenderSetKey {
+    Builtin(usize),
+    Custom(PathBuf),
 }
 
-impl CatRenderer {
-    pub fn new() -> Result<Self> {
+struct RenderSet {
+    bundle: SceneBundle,
+    background: Bitmap,
+    split_background: bool,
+    key_images: KeyImageBank,
+}
+
+impl RenderSet {
+    fn builtin(index: usize) -> Result<Self> {
+        let index = index.min(2);
+        let model = match index {
+            1 => include_bytes!("../assets/models/keyboard.inp").as_slice(),
+            2 => include_bytes!("../assets/models/gamepad.inp").as_slice(),
+            _ => include_bytes!("../assets/models/standard.inp").as_slice(),
+        };
+        let background = match index {
+            1 => include_bytes!("../assets/backgrounds/keyboard.png").as_slice(),
+            2 => include_bytes!("../assets/backgrounds/gamepad.png").as_slice(),
+            _ => include_bytes!("../assets/backgrounds/standard.png").as_slice(),
+        };
+        let key_images = if index == 2 {
+            KeyImageBank::from_embedded(key_images::GAMEPAD_LEFT, key_images::GAMEPAD_RIGHT)?
+        } else {
+            KeyImageBank::from_embedded(key_images::LEFT, key_images::KEYBOARD_RIGHT)?
+        };
         Ok(Self {
-            scenes: [
-                SceneBundle::new(include_bytes!("../assets/models/standard.inp"))?,
-                SceneBundle::new(include_bytes!("../assets/models/keyboard.inp"))?,
-                SceneBundle::new(include_bytes!("../assets/models/gamepad.inp"))?,
-            ],
-            backgrounds: Backgrounds::new()?,
-            keyboard_keys: KeyImageBank::from_embedded(
-                key_images::LEFT,
-                key_images::KEYBOARD_RIGHT,
-            )?,
-            gamepad_keys: KeyImageBank::from_embedded(
-                key_images::GAMEPAD_LEFT,
-                key_images::GAMEPAD_RIGHT,
-            )?,
-            custom_scene: None,
-            custom_background: Bitmap::transparent(),
-            custom_keys: KeyImageBank::empty(),
-            custom_path: None,
-            canvas: Canvas::new(),
+            bundle: SceneBundle::new(model)?,
+            background: Bitmap::from_png(background)?,
+            split_background: index == 0,
+            key_images,
         })
     }
 
-    pub fn set_custom_model(&mut self, model_path: Option<&Path>) -> Result<()> {
-        if self.custom_path.as_deref() == model_path {
-            return Ok(());
-        }
-        let Some(model_path) = model_path.filter(|path| path.exists()) else {
-            self.custom_scene = None;
-            self.custom_background = Bitmap::transparent();
-            self.custom_keys = KeyImageBank::empty();
-            self.custom_path = None;
-            return Ok(());
-        };
+    fn custom(model_path: &Path) -> Result<Self> {
         let data = fs::read(model_path)
             .with_context(|| format!("读取自定义模型失败：{}", model_path.display()))?;
-        let scene = SceneBundle::new(&data)?;
+        let bundle = SceneBundle::new(&data)?;
         let root = model_path.parent().unwrap_or_else(|| Path::new("."));
         let background_path = model_path.with_file_name("custom-background.png");
         let background = if background_path.exists() {
@@ -753,10 +720,83 @@ impl CatRenderer {
                 KeyImageBank::empty()
             }
         };
-        self.custom_scene = Some(scene);
-        self.custom_background = background;
-        self.custom_keys = key_images;
-        self.custom_path = Some(model_path.to_path_buf());
+        Ok(Self {
+            bundle,
+            background,
+            split_background: true,
+            key_images,
+        })
+    }
+}
+
+pub struct CatRenderer {
+    active: Option<(RenderSetKey, RenderSet)>,
+    custom_path: Option<PathBuf>,
+    canvas: Canvas,
+}
+
+impl CatRenderer {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            active: None,
+            custom_path: None,
+            canvas: Canvas::new(),
+        })
+    }
+
+    pub fn set_custom_model(&mut self, model_path: Option<&Path>) -> Result<()> {
+        let next = model_path
+            .filter(|path| path.exists())
+            .map(Path::to_path_buf);
+        if self.custom_path == next {
+            return Ok(());
+        }
+        let replacing_custom = matches!(
+            self.active.as_ref().map(|(key, _)| key),
+            Some(RenderSetKey::Custom(_))
+        );
+        self.custom_path = next;
+        if replacing_custom {
+            self.active = None;
+        }
+        Ok(())
+    }
+
+    fn render_set_key(&self, scene: SceneKind) -> RenderSetKey {
+        match scene {
+            SceneKind::Custom => self
+                .custom_path
+                .as_ref()
+                .filter(|path| path.exists())
+                .cloned()
+                .map(RenderSetKey::Custom)
+                .unwrap_or(RenderSetKey::Builtin(0)),
+            SceneKind::Gamepad => RenderSetKey::Builtin(2),
+            SceneKind::Keyboard => RenderSetKey::Builtin(1),
+            SceneKind::Standard => RenderSetKey::Builtin(0),
+        }
+    }
+
+    fn ensure_render_set(&mut self, key: RenderSetKey) -> Result<()> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|(active, _)| active == &key)
+        {
+            return Ok(());
+        }
+        let set = match &key {
+            RenderSetKey::Builtin(index) => RenderSet::builtin(*index)?,
+            RenderSetKey::Custom(path) => match RenderSet::custom(path) {
+                Ok(set) => set,
+                Err(error) => {
+                    eprintln!("加载自定义模型失败，已回退到标准模型: {error:#}");
+                    self.custom_path = None;
+                    RenderSet::builtin(0)?
+                }
+            },
+        };
+        self.active = Some((key, set));
         Ok(())
     }
 
@@ -787,39 +827,19 @@ impl CatRenderer {
         overlays: &[KeyOverlay],
         icon_only: bool,
     ) -> Result<Vec<u8>> {
+        let key = self.render_set_key(state.scene);
+        self.ensure_render_set(key)?;
+        let RenderSet {
+            bundle,
+            background,
+            split_background,
+            key_images,
+        } = &mut self.active.as_mut().expect("render set was loaded").1;
+
         self.canvas.resize(width, height);
         self.canvas.clear();
 
         let overrides = parameter_overrides(state, elapsed);
-        let (bundle, background, split_background, key_images) = match state.scene {
-            SceneKind::Custom => match self.custom_scene.as_mut() {
-                Some(custom) => (custom, &self.custom_background, true, &self.custom_keys),
-                None => {
-                    let index = SceneKind::Standard.builtin_index().unwrap_or_default();
-                    (
-                        &mut self.scenes[index],
-                        &self.backgrounds.images[index],
-                        true,
-                        &self.keyboard_keys,
-                    )
-                }
-            },
-            SceneKind::Gamepad => (
-                &mut self.scenes[2],
-                &self.backgrounds.images[2],
-                false,
-                &self.gamepad_keys,
-            ),
-            scene => {
-                let index = scene.builtin_index().unwrap_or_default();
-                (
-                    &mut self.scenes[index],
-                    &self.backgrounds.images[index],
-                    scene == SceneKind::Standard,
-                    &self.keyboard_keys,
-                )
-            }
-        };
         let evaluation = bundle.rig.evaluate(&overrides);
 
         let puppet = &mut bundle.model.puppet;
@@ -842,7 +862,7 @@ impl CatRenderer {
             let mut parts = background_parts;
             parts.extend(foreground_parts);
             self.canvas.draw_parts(parts, &bundle.textures);
-        } else if split_background {
+        } else if *split_background {
             self.canvas.draw_parts(background_parts, &bundle.textures);
             self.canvas.draw_bitmap(background);
             self.canvas.draw_parts(foreground_parts, &bundle.textures);
@@ -866,6 +886,7 @@ impl CatRenderer {
         Ok(self.canvas.to_bgra(state.opacity, state.flip_vertical))
     }
 }
+
 pub fn blink_closed(elapsed: f32) -> bool {
     let cycle = elapsed.rem_euclid(4.8);
     (0.02..0.12).contains(&cycle) || (4.48..4.58).contains(&cycle)
@@ -1491,7 +1512,18 @@ mod tests {
         use std::time::{Duration, Instant};
         crate::configure_render_threads();
         let mut renderer = CatRenderer::new().expect("renderer");
-        renderer.canvas.resize(612, 354);
+        renderer
+            .ensure_render_set(RenderSetKey::Builtin(1))
+            .expect("keyboard render set");
+        let CatRenderer { active, canvas, .. } = &mut renderer;
+        let set = &mut active.as_mut().expect("active render set").1;
+        let SceneBundle {
+            model,
+            rig,
+            textures,
+            ..
+        } = &mut set.bundle;
+        canvas.resize(612, 354);
         let state = visual(SceneKind::Keyboard);
         let overrides = parameter_overrides(&state, 0.0);
         let frames = 100u32;
@@ -1501,11 +1533,11 @@ mod tests {
         let mut draw_time = Duration::ZERO;
         for _ in 0..frames {
             let started = Instant::now();
-            let evaluation = renderer.scenes[1].rig.evaluate(&overrides);
+            let evaluation = rig.evaluate(&overrides);
             evaluate_time += started.elapsed();
 
             let started = Instant::now();
-            let puppet = &mut renderer.scenes[1].model.puppet;
+            let puppet = &mut model.puppet;
             puppet.begin_frame();
             puppet.end_frame(1.0 / 60.0);
             puppet_time += started.elapsed();
@@ -1514,25 +1546,21 @@ mod tests {
             let collector = Collector::new(
                 612,
                 354,
-                renderer.scenes[1].canvas,
-                &renderer.scenes[1].textures,
+                Vec2::new(612.0, 354.0),
+                textures,
                 &evaluation,
-                &renderer.scenes[1].rig,
+                rig,
                 false,
             );
-            collector.draw(&renderer.scenes[1].model.puppet);
+            collector.draw(&model.puppet);
             let (background_parts, foreground_parts) = collector.finish();
             collect_time += started.elapsed();
 
-            renderer.canvas.clear();
+            canvas.clear();
             let started = Instant::now();
-            renderer
-                .canvas
-                .draw_parts(background_parts, &renderer.scenes[1].textures);
-            renderer.canvas.draw_bitmap(&renderer.backgrounds.images[1]);
-            renderer
-                .canvas
-                .draw_parts(foreground_parts, &renderer.scenes[1].textures);
+            canvas.draw_parts(background_parts, textures);
+            canvas.draw_bitmap(&set.background);
+            canvas.draw_parts(foreground_parts, textures);
             draw_time += started.elapsed();
         }
         eprintln!(
@@ -1616,6 +1644,28 @@ mod tests {
         assert!(right[1] > 0.8 && right[0] < 0.2);
         let bottom = pixel(0, 15);
         assert!(bottom[2] > 0.8 && bottom[0] < 0.2);
+    }
+
+    #[test]
+    fn renderer_keeps_only_the_active_render_set() {
+        let mut renderer = CatRenderer::new().expect("renderer should initialize");
+        assert!(renderer.active.is_none());
+
+        renderer
+            .render(306, 177, 0.0, 0.0, &visual(SceneKind::Standard), &[])
+            .expect("standard frame");
+        assert!(matches!(
+            renderer.active.as_ref().map(|(key, _)| key),
+            Some(RenderSetKey::Builtin(0))
+        ));
+
+        renderer
+            .render(306, 177, 0.0, 0.0, &visual(SceneKind::Gamepad), &[])
+            .expect("gamepad frame");
+        assert!(matches!(
+            renderer.active.as_ref().map(|(key, _)| key),
+            Some(RenderSetKey::Builtin(2))
+        ));
     }
 
     #[test]
