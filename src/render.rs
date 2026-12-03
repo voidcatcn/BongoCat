@@ -5,6 +5,9 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
+
+use crate::cache_policy::AdaptiveCacheController;
 
 use anyhow::{Context, Result};
 use glam::{Mat4, Vec2};
@@ -320,18 +323,38 @@ impl SceneBundle {
     }
 }
 
-const PART_CACHE_LIMIT_BYTES: usize = 8 * 1024 * 1024;
-const MASK_CACHE_LIMIT_BYTES: usize = 4 * 1024 * 1024;
+const DEFAULT_PART_CACHE_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+const DEFAULT_MASK_CACHE_LIMIT_BYTES: usize = 4 * 1024 * 1024;
 
-#[derive(Default)]
 struct MaskSnapshotCache {
     width: u32,
     height: u32,
     bytes: usize,
+    limit_bytes: usize,
     entries: Vec<(u64, Arc<MaskSnapshot>)>,
 }
 
+impl Default for MaskSnapshotCache {
+    fn default() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            bytes: 0,
+            limit_bytes: DEFAULT_MASK_CACHE_LIMIT_BYTES,
+            entries: Vec::new(),
+        }
+    }
+}
+
 impl MaskSnapshotCache {
+    fn set_limit(&mut self, limit_bytes: usize) {
+        self.limit_bytes = limit_bytes;
+        if self.bytes > limit_bytes {
+            self.bytes = 0;
+            self.entries.clear();
+        }
+    }
+
     fn prepare(&mut self, width: u32, height: u32) {
         if self.width != width || self.height != height {
             self.width = width;
@@ -353,11 +376,10 @@ impl MaskSnapshotCache {
             hash,
         });
         let bytes = snapshot.pixels.len() * size_of::<f32>();
-        if bytes > MASK_CACHE_LIMIT_BYTES {
+        if bytes > self.limit_bytes {
             return snapshot;
         }
-        while self.bytes.saturating_add(bytes) > MASK_CACHE_LIMIT_BYTES && !self.entries.is_empty()
-        {
+        while self.bytes.saturating_add(bytes) > self.limit_bytes && !self.entries.is_empty() {
             let (_, removed) = self.entries.remove(0);
             self.bytes = self
                 .bytes
@@ -369,15 +391,35 @@ impl MaskSnapshotCache {
     }
 }
 
-#[derive(Default)]
 struct PartCache {
     width: u32,
     height: u32,
     bytes: usize,
+    limit_bytes: usize,
     entries: Vec<PartCacheEntry>,
 }
 
+impl Default for PartCache {
+    fn default() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            bytes: 0,
+            limit_bytes: DEFAULT_PART_CACHE_LIMIT_BYTES,
+            entries: Vec::new(),
+        }
+    }
+}
+
 impl PartCache {
+    fn set_limit(&mut self, limit_bytes: usize) {
+        self.limit_bytes = limit_bytes;
+        if self.bytes > limit_bytes {
+            self.bytes = 0;
+            self.entries.clear();
+        }
+    }
+
     fn prepare(&mut self, width: u32, height: u32) {
         if self.width != width || self.height != height {
             self.width = width;
@@ -604,7 +646,7 @@ impl Canvas {
                         (bounds.2 - bounds.0) as usize * (bounds.3 - bounds.1) as usize * 4
                     });
                 let occupied = cache.bytes.saturating_sub(old_bytes);
-                if required > 0 && occupied.saturating_add(required) <= PART_CACHE_LIMIT_BYTES {
+                if required > 0 && occupied.saturating_add(required) <= cache.limit_bytes {
                     if let Some(image) = self.build_cached_part(&part, texture) {
                         cache.bytes = occupied.saturating_add(image.pixels.len());
                         cache.entries[part.order].image = Some(image);
@@ -904,6 +946,31 @@ impl Canvas {
             }
         }
     }
+    fn capture_cached_image(&self) -> CachedPartImage {
+        let pixels = self
+            .premultiplied
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|pixel| {
+                [
+                    to_u8(pixel[0]),
+                    to_u8(pixel[1]),
+                    to_u8(pixel[2]),
+                    to_u8(pixel[3]),
+                ]
+            })
+            .collect();
+        CachedPartImage {
+            key: 0,
+            left: 0,
+            top: 0,
+            width: self.width,
+            height: self.height,
+            pixels,
+        }
+    }
+
     fn to_bgra(&self, opacity: f32, flip_vertical: bool) -> Vec<u8> {
         let opacity = opacity.clamp(0.0, 1.0);
         let width = self.width as usize;
@@ -951,6 +1018,9 @@ struct RenderSet {
     key_images: KeyImageBank,
     part_cache: PartCache,
     mask_cache: RefCell<MaskSnapshotCache>,
+    mask_accum: RefCell<Vec<f32>>,
+    mask_source: RefCell<Vec<f32>>,
+    background_layer: Option<CachedPartImage>,
 }
 
 impl RenderSet {
@@ -978,6 +1048,9 @@ impl RenderSet {
             key_images,
             part_cache: PartCache::default(),
             mask_cache: RefCell::new(MaskSnapshotCache::default()),
+            mask_accum: RefCell::new(Vec::new()),
+            mask_source: RefCell::new(Vec::new()),
+            background_layer: None,
         })
     }
 
@@ -1006,6 +1079,9 @@ impl RenderSet {
             key_images,
             part_cache: PartCache::default(),
             mask_cache: RefCell::new(MaskSnapshotCache::default()),
+            mask_accum: RefCell::new(Vec::new()),
+            mask_source: RefCell::new(Vec::new()),
+            background_layer: None,
         })
     }
 }
@@ -1014,6 +1090,7 @@ pub struct CatRenderer {
     active: Option<(RenderSetKey, RenderSet)>,
     custom_path: Option<PathBuf>,
     canvas: Canvas,
+    adaptive: AdaptiveCacheController,
 }
 
 impl CatRenderer {
@@ -1022,6 +1099,7 @@ impl CatRenderer {
             active: None,
             custom_path: None,
             canvas: Canvas::new(),
+            adaptive: AdaptiveCacheController::new(),
         })
     }
 
@@ -1081,6 +1159,23 @@ impl CatRenderer {
         Ok(())
     }
 
+    pub fn maintain(&mut self) {
+        if self.adaptive.maintain() {
+            self.apply_cache_budget();
+        }
+    }
+
+    fn apply_cache_budget(&mut self) {
+        let budget = self.adaptive.budget();
+        if let Some((_, set)) = self.active.as_mut() {
+            set.part_cache.set_limit(budget.part_bytes);
+            set.mask_cache.get_mut().set_limit(budget.mask_bytes);
+            if !budget.background_layer {
+                set.background_layer = None;
+            }
+        }
+    }
+
     pub fn render(
         &mut self,
         width: u32,
@@ -1090,7 +1185,14 @@ impl CatRenderer {
         state: &VisualState,
         overlays: &[KeyOverlay],
     ) -> Result<Vec<u8>> {
-        self.render_internal(width, height, elapsed, dt, state, overlays, false)
+        self.maintain();
+        let started = Instant::now();
+        let result = self.render_internal(width, height, elapsed, dt, state, overlays, false);
+        let frame_ms = started.elapsed().as_secs_f32() * 1_000.0;
+        if self.adaptive.observe_frame(frame_ms) {
+            self.apply_cache_budget();
+        }
+        result
     }
 
     pub fn render_icon(&mut self, width: u32, height: u32, state: &VisualState) -> Result<Vec<u8>> {
@@ -1110,6 +1212,8 @@ impl CatRenderer {
     ) -> Result<Vec<u8>> {
         let key = self.render_set_key(state.scene);
         self.ensure_render_set(key)?;
+        self.apply_cache_budget();
+        let cache_background = self.adaptive.budget().background_layer;
         let RenderSet {
             bundle,
             background,
@@ -1117,10 +1221,19 @@ impl CatRenderer {
             key_images,
             part_cache,
             mask_cache,
+            mask_accum,
+            mask_source,
+            background_layer,
         } = &mut self.active.as_mut().expect("render set was loaded").1;
 
         self.canvas.resize(width, height);
         mask_cache.get_mut().prepare(width, height);
+        if background_layer
+            .as_ref()
+            .is_some_and(|layer| layer.width != width || layer.height != height)
+        {
+            *background_layer = None;
+        }
         self.canvas.clear();
 
         let overrides = parameter_overrides(state, elapsed);
@@ -1138,6 +1251,8 @@ impl CatRenderer {
             &evaluation,
             &bundle.rig,
             mask_cache,
+            mask_accum,
+            mask_source,
             icon_only,
         );
         collector.draw(&bundle.model.puppet);
@@ -1149,9 +1264,16 @@ impl CatRenderer {
             self.canvas
                 .draw_parts_with_cache(parts, &bundle.textures, part_cache);
         } else if *split_background {
-            self.canvas
-                .draw_parts_with_cache(background_parts, &bundle.textures, part_cache);
-            self.canvas.draw_bitmap(background);
+            if let Some(layer) = background_layer.as_ref() {
+                self.canvas.draw_cached_part(layer);
+            } else {
+                self.canvas
+                    .draw_parts_with_cache(background_parts, &bundle.textures, part_cache);
+                self.canvas.draw_bitmap(background);
+                if cache_background {
+                    *background_layer = Some(self.canvas.capture_cached_image());
+                }
+            }
             self.canvas
                 .draw_parts_with_cache(foreground_parts, &bundle.textures, part_cache);
         } else {
@@ -1425,8 +1547,8 @@ struct Collector<'a> {
     rig: &'a Rig,
     parts: RefCell<Vec<PreparedPart>>,
     background_parts: RefCell<Vec<PreparedPart>>,
-    mask_accum: RefCell<Vec<f32>>,
-    mask_source: RefCell<Vec<f32>>,
+    mask_accum: &'a RefCell<Vec<f32>>,
+    mask_source: &'a RefCell<Vec<f32>>,
     mask_snapshot: RefCell<Option<Arc<MaskSnapshot>>>,
     mask_cache: &'a RefCell<MaskSnapshotCache>,
     mask_hash: Cell<u64>,
@@ -1447,6 +1569,8 @@ impl<'a> Collector<'a> {
         evaluation: &'a Evaluation,
         rig: &'a Rig,
         mask_cache: &'a RefCell<MaskSnapshotCache>,
+        mask_accum: &'a RefCell<Vec<f32>>,
+        mask_source: &'a RefCell<Vec<f32>>,
         icon_only: bool,
     ) -> Self {
         Self {
@@ -1458,8 +1582,8 @@ impl<'a> Collector<'a> {
             rig,
             parts: RefCell::new(Vec::new()),
             background_parts: RefCell::new(Vec::new()),
-            mask_accum: RefCell::new(Vec::new()),
-            mask_source: RefCell::new(Vec::new()),
+            mask_accum,
+            mask_source,
             mask_snapshot: RefCell::new(None),
             mask_cache,
             mask_hash: Cell::new(MASK_HASH_SEED),
@@ -1940,7 +2064,7 @@ mod tests {
                 .expect("typing frame");
         }
         let typing_time = start.elapsed() / 200;
-        let (mask_entries, mask_bytes, part_bytes) = renderer
+        let (mask_entries, mask_bytes, part_bytes, background_bytes) = renderer
             .active
             .as_ref()
             .map(|(_, set)| {
@@ -1948,11 +2072,17 @@ mod tests {
                     set.mask_cache.borrow().entries.len(),
                     set.mask_cache.borrow().bytes,
                     set.part_cache.bytes,
+                    set.background_layer
+                        .as_ref()
+                        .map_or(0, |layer| layer.pixels.len()),
                 )
             })
             .unwrap_or_default();
+        let cache_level = renderer.adaptive.level();
+        let budget = renderer.adaptive.budget();
         eprintln!(
-            "render baseline: plain={plain:?}, overlay={with_overlay:?}, typing={typing_time:?}, mask_entries={mask_entries}, mask_bytes={mask_bytes}, part_bytes={part_bytes}"
+            "render baseline: plain={plain:?}, overlay={with_overlay:?}, typing={typing_time:?}, cache_level={cache_level}, part_limit={}, mask_limit={}, mask_entries={mask_entries}, mask_bytes={mask_bytes}, part_bytes={part_bytes}, background_bytes={background_bytes}",
+            budget.part_bytes, budget.mask_bytes
         );
     }
 
@@ -1969,6 +2099,8 @@ mod tests {
         let set = &mut active.as_mut().expect("active render set").1;
         let mut mask_cache = RefCell::new(MaskSnapshotCache::default());
         mask_cache.get_mut().prepare(612, 354);
+        let mask_accum = RefCell::new(Vec::new());
+        let mask_source = RefCell::new(Vec::new());
         let SceneBundle {
             model,
             rig,
@@ -2003,6 +2135,8 @@ mod tests {
                 &evaluation,
                 rig,
                 &mask_cache,
+                &mask_accum,
+                &mask_source,
                 false,
             );
             collector.draw(&model.puppet);
@@ -2044,6 +2178,8 @@ mod tests {
         puppet.begin_frame();
         puppet.end_frame(1.0 / 60.0);
         let mask_cache = RefCell::new(MaskSnapshotCache::default());
+        let mask_accum = RefCell::new(Vec::new());
+        let mask_source = RefCell::new(Vec::new());
         let collector = Collector::new(
             612,
             354,
@@ -2052,6 +2188,8 @@ mod tests {
             &evaluation,
             &set.bundle.rig,
             &mask_cache,
+            &mask_accum,
+            &mask_source,
             false,
         );
         collector.draw(&set.bundle.model.puppet);
@@ -2300,6 +2438,26 @@ mod tests {
                 "{scene:?} should render visible pixels"
             );
         }
+    }
+
+    #[test]
+    fn cached_background_still_lets_foreground_changes_render() {
+        let mut renderer = CatRenderer::new().expect("renderer should initialize");
+        let idle = visual(SceneKind::Standard);
+        for _ in 0..4 {
+            renderer
+                .render(306, 177, 0.0, 1.0 / 30.0, &idle, &[])
+                .expect("idle warmup");
+        }
+        let before = renderer
+            .render(306, 177, 0.0, 1.0 / 30.0, &idle, &[])
+            .expect("cached idle frame");
+        let mut pressed = idle;
+        pressed.right_paw = 1.0;
+        let after = renderer
+            .render(306, 177, 0.0, 1.0 / 30.0, &pressed, &[])
+            .expect("pressed frame");
+        assert!(before.iter().zip(after).any(|(left, right)| *left != right));
     }
 
     #[test]

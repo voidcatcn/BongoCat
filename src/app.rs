@@ -271,6 +271,7 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     if state.shared.take_settings_toggle() {
         state.shared.toggle_settings();
     }
+    state.renderer.maintain();
 
     let mut ui_changed = false;
     let mut force_render = state.revision == 0;

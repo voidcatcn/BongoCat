@@ -1,8 +1,9 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
 mod autostart;
+mod cache_policy;
 mod config;
 mod icon;
 mod importer;
@@ -10,6 +11,7 @@ mod input;
 mod key_images;
 mod legacy_migration;
 mod model;
+mod platform_memory;
 mod render;
 mod rig;
 mod shared;
@@ -68,9 +70,15 @@ fn main() {
 }
 
 fn configure_render_threads() {
-    let threads = std::thread::available_parallelism()
-        .map(|threads| threads.get().min(4))
-        .unwrap_or(2);
+    let requested = std::env::var("BONGO_RENDER_THREADS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|threads| (1..=8).contains(threads));
+    let threads = requested.unwrap_or_else(|| {
+        std::thread::available_parallelism()
+            .map(|threads| threads.get().min(2))
+            .unwrap_or(1)
+    });
     let _ = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .thread_name(|index| format!("bongo-render-{index}"))
