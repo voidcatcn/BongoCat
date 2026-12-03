@@ -111,10 +111,6 @@ impl Bitmap {
         Ok(bitmap)
     }
 
-    fn from_inp_texture(bytes: &[u8]) -> Result<Self> {
-        Self::decode(bytes)
-    }
-
     fn transparent() -> Self {
         Self {
             width: 1,
@@ -123,6 +119,41 @@ impl Bitmap {
             bounds: (0, 0, 0, 0),
             opaque: false,
         }
+    }
+}
+
+struct Texture {
+    width: u32,
+    height: u32,
+    rgba: Vec<[f32; 4]>,
+}
+
+impl Texture {
+    fn from_inp_texture(bytes: &[u8]) -> Result<Self> {
+        let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
+            .context("解码 PNG 纹理失败")?
+            .into_rgba8();
+        let width = image.width();
+        let height = image.height();
+        let rgba = image
+            .as_raw()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| {
+                [
+                    pixel[0] as f32 / 255.0,
+                    pixel[1] as f32 / 255.0,
+                    pixel[2] as f32 / 255.0,
+                    pixel[3] as f32 / 255.0,
+                ]
+            })
+            .collect();
+        Ok(Self {
+            width,
+            height,
+            rgba,
+        })
     }
 }
 
@@ -262,7 +293,7 @@ fn key_asset_alias(asset: &str) -> Option<&'static str> {
 struct SceneBundle {
     model: Model,
     rig: Rig,
-    textures: Vec<Bitmap>,
+    textures: Vec<Texture>,
     canvas: Vec2,
 }
 
@@ -272,7 +303,7 @@ impl SceneBundle {
         let textures = model
             .textures
             .iter()
-            .map(|texture| Bitmap::from_inp_texture(&texture.data))
+            .map(|texture| Texture::from_inp_texture(&texture.data))
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             model,
@@ -357,13 +388,50 @@ impl Canvas {
         if dest_left >= dest_right || dest_top >= dest_bottom {
             return;
         }
+
+        // The legacy artwork and backgrounds are authored at the native
+        // 612x354 canvas size. Avoid four texel fetches plus bilerp when the
+        // bitmap already maps 1:1 onto the destination canvas.
+        if bitmap.width == canvas_width && bitmap.height == canvas_height {
+            let (source_pixels, remainder) = bitmap.rgba.as_chunks::<4>();
+            let (target_pixels, destination_remainder) = self.premultiplied.as_chunks_mut::<4>();
+            debug_assert!(remainder.is_empty() && destination_remainder.is_empty());
+            for y in dest_top..dest_bottom {
+                let source_row = &source_pixels[y as usize * canvas_width as usize..];
+                let target_row = &mut target_pixels[y as usize * canvas_width as usize..];
+                for x in dest_left..dest_right {
+                    let source = source_row[x as usize];
+                    let alpha = (source[3] as f32 / 255.0) * opacity;
+                    if alpha <= f32::EPSILON {
+                        continue;
+                    }
+                    let target = &mut target_row[x as usize];
+                    if alpha >= 1.0 - f32::EPSILON {
+                        target.copy_from_slice(&[
+                            source[0] as f32 / 255.0,
+                            source[1] as f32 / 255.0,
+                            source[2] as f32 / 255.0,
+                            1.0,
+                        ]);
+                    } else {
+                        let inverse = 1.0 - alpha;
+                        target[0] = source[0] as f32 / 255.0 * opacity + target[0] * inverse;
+                        target[1] = source[1] as f32 / 255.0 * opacity + target[1] * inverse;
+                        target[2] = source[2] as f32 / 255.0 * opacity + target[2] * inverse;
+                        target[3] = alpha + target[3] * inverse;
+                    }
+                }
+            }
+            return;
+        }
+
         let u_denominator = canvas_width.saturating_sub(1).max(1) as f32;
         let v_denominator = canvas_height.saturating_sub(1).max(1) as f32;
         let shade_row = |target_row: &mut [f32], y: u32| {
             let v = y as f32 / v_denominator;
             for x in dest_left..dest_right {
                 let u = x as f32 / u_denominator;
-                let color = sample_bilinear(bitmap, u, v);
+                let color = sample_bitmap_bilinear(bitmap, u, v);
                 let alpha = (if bitmap.opaque { 1.0 } else { color[3] }).clamp(0.0, 1.0) * opacity;
                 if alpha <= f32::EPSILON {
                     continue;
@@ -398,92 +466,110 @@ impl Canvas {
             }
         }
     }
-    fn draw_parts(&mut self, mut parts: Vec<PreparedPart>, textures: &[Bitmap]) {
+    fn draw_parts(&mut self, mut parts: Vec<PreparedPart>, textures: &[Texture]) {
         parts.sort_by(|a, b| {
             b.zsort
                 .total_cmp(&a.zsort)
                 .then_with(|| a.order.cmp(&b.order))
         });
         for part in parts {
+            if part.opacity <= f32::EPSILON {
+                continue;
+            }
             let Some(texture) = textures.get(part.texture_id) else {
                 continue;
             };
-            for triangle in &part.triangles {
-                self.draw_triangle(
-                    triangle,
-                    texture,
-                    part.tint,
-                    part.opacity,
-                    part.mask.as_ref().map(|mask| mask.as_slice()),
-                );
-            }
+            self.draw_part(
+                &part.triangles,
+                texture,
+                part.tint,
+                part.opacity,
+                part.mask.as_ref().map(|mask| mask.as_slice()),
+            );
         }
     }
 
-    fn draw_triangle(
+    fn draw_part(
         &mut self,
-        triangle: &PreparedTriangle,
-        texture: &Bitmap,
+        triangles: &[PreparedTriangle],
+        texture: &Texture,
         tint: glam::Vec3,
         opacity: f32,
         mask: Option<&[f32]>,
     ) {
-        let (a, b, c) = (triangle.a, triangle.b, triangle.c);
-        let area = edge(a, b, c);
-        if area.abs() <= 1e-6 {
+        let Some(min_y) = triangles
+            .iter()
+            .map(|triangle| triangle.min_y)
+            .min()
+            .map(|value| value.min(self.height))
+        else {
             return;
-        }
-        let min_x = a.x.min(b.x).min(c.x).floor().max(0.0) as u32;
-        let max_x = a.x.max(b.x).max(c.x).ceil().min(self.width as f32) as u32;
-        let min_y = a.y.min(b.y).min(c.y).floor().max(0.0) as u32;
-        let max_y = a.y.max(b.y).max(c.y).ceil().min(self.height as f32) as u32;
-        if min_x >= max_x || min_y >= max_y {
+        };
+        let max_y = triangles
+            .iter()
+            .map(|triangle| triangle.max_y)
+            .max()
+            .unwrap_or(min_y)
+            .min(self.height);
+        if min_y >= max_y {
             return;
         }
 
         let width = self.width;
+        let row_values = width as usize * 4;
         let shade_row = |target_row: &mut [f32], y: u32| {
-            for x in min_x..max_x {
-                let point = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                let w0 = edge(b, c, point) / area;
-                let w1 = edge(c, a, point) / area;
-                let w2 = 1.0 - w0 - w1;
-                if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
+            let mask_row = mask.map(|mask| {
+                let start = y as usize * width as usize;
+                &mask[start..start + width as usize]
+            });
+            for triangle in triangles {
+                if y < triangle.min_y || y >= triangle.max_y {
                     continue;
                 }
-                let mask = mask
-                    .and_then(|mask| mask.get((y * width + x) as usize))
-                    .copied()
-                    .unwrap_or(1.0);
-                if mask <= 0.0 {
+                let max_x = triangle.max_x.min(width);
+                if triangle.min_x >= max_x {
                     continue;
                 }
-                let uv = triangle.uv_a * w0 + triangle.uv_b * w1 + triangle.uv_c * w2;
-                let sample = sample_bilinear(texture, uv.x, uv.y);
-                let color = [
-                    sample[0] * tint.x,
-                    sample[1] * tint.y,
-                    sample[2] * tint.z,
-                    sample[3],
-                ];
-                let scale = opacity * mask;
-                let alpha = (color[3] * scale).clamp(0.0, 1.0);
-                if alpha <= f32::EPSILON {
-                    continue;
+                let point = Vec2::new(triangle.min_x as f32 + 0.5, y as f32 + 0.5);
+                let mut w0 = edge(triangle.b, triangle.c, point) * triangle.inverse_area;
+                let mut w1 = edge(triangle.c, triangle.a, point) * triangle.inverse_area;
+                let mut uv = triangle.uv_c
+                    + (triangle.uv_a - triangle.uv_c) * w0
+                    + (triangle.uv_b - triangle.uv_c) * w1;
+                for x in triangle.min_x..max_x {
+                    let w2 = 1.0 - w0 - w1;
+                    if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                        let mask = mask_row.map_or(1.0, |row| row[x as usize]);
+                        if mask > 0.0 {
+                            let sample = sample_bilinear(texture, uv.x, uv.y);
+                            let color = [
+                                sample[0] * tint.x,
+                                sample[1] * tint.y,
+                                sample[2] * tint.z,
+                                sample[3],
+                            ];
+                            let scale = opacity * mask;
+                            let alpha = (color[3] * scale).clamp(0.0, 1.0);
+                            if alpha > f32::EPSILON {
+                                let inverse = 1.0 - alpha;
+                                let index = (x * 4) as usize;
+                                let pixel = &mut target_row[index..index + 4];
+                                pixel[0] = color[0] * scale + pixel[0] * inverse;
+                                pixel[1] = color[1] * scale + pixel[1] * inverse;
+                                pixel[2] = color[2] * scale + pixel[2] * inverse;
+                                pixel[3] = alpha + pixel[3] * inverse;
+                            }
+                        }
+                    }
+                    w0 += triangle.w0_step;
+                    w1 += triangle.w1_step;
+                    uv += triangle.uv_step;
                 }
-                let inverse = 1.0 - alpha;
-                let index = (x * 4) as usize;
-                let pixel = &mut target_row[index..index + 4];
-                pixel[0] = color[0] * scale + pixel[0] * inverse;
-                pixel[1] = color[1] * scale + pixel[1] * inverse;
-                pixel[2] = color[2] * scale + pixel[2] * inverse;
-                pixel[3] = alpha + pixel[3] * inverse;
             }
         };
 
         let rows = (max_y - min_y) as usize;
-        let row_values = width as usize * 4;
-        if rows.saturating_mul((max_x - min_x) as usize) >= 16_384 {
+        if rows.saturating_mul(width as usize) >= 16_384 {
             self.premultiplied
                 .par_chunks_mut(row_values)
                 .enumerate()
@@ -497,55 +583,74 @@ impl Canvas {
             }
         }
     }
+
     fn rasterize_mask(
         &self,
         triangles: &[PreparedTriangle],
-        texture: &Bitmap,
+        texture: &Texture,
         opacity: f32,
         target: &mut [f32],
     ) {
+        let Some(min_y) = triangles
+            .iter()
+            .map(|triangle| triangle.min_y)
+            .min()
+            .map(|value| value.min(self.height))
+        else {
+            return;
+        };
+        let max_y = triangles
+            .iter()
+            .map(|triangle| triangle.max_y)
+            .max()
+            .unwrap_or(min_y)
+            .min(self.height);
+        if min_y >= max_y {
+            return;
+        }
+
         let width = self.width;
-        for triangle in triangles {
-            let (a, b, c) = (triangle.a, triangle.b, triangle.c);
-            let area = edge(a, b, c);
-            if area.abs() <= 1e-6 {
-                continue;
-            }
-            let min_x = a.x.min(b.x).min(c.x).floor().max(0.0) as u32;
-            let max_x = a.x.max(b.x).max(c.x).ceil().min(self.width as f32) as u32;
-            let min_y = a.y.min(b.y).min(c.y).floor().max(0.0) as u32;
-            let max_y = a.y.max(b.y).max(c.y).ceil().min(self.height as f32) as u32;
-            if min_x >= max_x || min_y >= max_y {
-                continue;
-            }
-            let shade_row = |row: &mut [f32], y: u32| {
-                for x in min_x..max_x {
-                    let point = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                    let w0 = edge(b, c, point) / area;
-                    let w1 = edge(c, a, point) / area;
+        let shade_row = |row: &mut [f32], y: u32| {
+            for triangle in triangles {
+                if y < triangle.min_y || y >= triangle.max_y {
+                    continue;
+                }
+                let max_x = triangle.max_x.min(width);
+                if triangle.min_x >= max_x {
+                    continue;
+                }
+                let point = Vec2::new(triangle.min_x as f32 + 0.5, y as f32 + 0.5);
+                let mut w0 = edge(triangle.b, triangle.c, point) * triangle.inverse_area;
+                let mut w1 = edge(triangle.c, triangle.a, point) * triangle.inverse_area;
+                let mut uv = triangle.uv_c
+                    + (triangle.uv_a - triangle.uv_c) * w0
+                    + (triangle.uv_b - triangle.uv_c) * w1;
+                for x in triangle.min_x..max_x {
                     let w2 = 1.0 - w0 - w1;
-                    if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
-                        continue;
+                    if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                        let alpha = sample_bilinear_alpha(texture, uv.x, uv.y) * opacity;
+                        let pixel = &mut row[x as usize];
+                        *pixel = pixel.max(alpha.clamp(0.0, 1.0));
                     }
-                    let uv = triangle.uv_a * w0 + triangle.uv_b * w1 + triangle.uv_c * w2;
-                    let alpha = sample_bilinear(texture, uv.x, uv.y)[3] * opacity;
-                    let pixel = &mut row[x as usize];
-                    *pixel = pixel.max(alpha.clamp(0.0, 1.0));
+                    w0 += triangle.w0_step;
+                    w1 += triangle.w1_step;
+                    uv += triangle.uv_step;
                 }
-            };
-            let rows = (max_y - min_y) as usize;
-            if rows.saturating_mul((max_x - min_x) as usize) >= 16_384 {
-                target
-                    .par_chunks_mut(width as usize)
-                    .enumerate()
-                    .skip(min_y as usize)
-                    .take(rows)
-                    .for_each(|(y, row)| shade_row(row, y as u32));
-            } else {
-                for y in min_y..max_y {
-                    let start = y as usize * width as usize;
-                    shade_row(&mut target[start..start + width as usize], y);
-                }
+            }
+        };
+
+        let rows = (max_y - min_y) as usize;
+        if rows.saturating_mul(width as usize) >= 16_384 {
+            target
+                .par_chunks_mut(width as usize)
+                .enumerate()
+                .skip(min_y as usize)
+                .take(rows)
+                .for_each(|(y, row)| shade_row(row, y as u32));
+        } else {
+            for y in min_y..max_y {
+                let start = y as usize * width as usize;
+                shade_row(&mut target[start..start + width as usize], y);
             }
         }
     }
@@ -846,6 +951,42 @@ struct PreparedTriangle {
     uv_a: Vec2,
     uv_b: Vec2,
     uv_c: Vec2,
+    min_x: u32,
+    max_x: u32,
+    min_y: u32,
+    max_y: u32,
+    inverse_area: f32,
+    w0_step: f32,
+    w1_step: f32,
+    uv_step: Vec2,
+}
+
+impl PreparedTriangle {
+    fn new(a: Vec2, b: Vec2, c: Vec2, uv_a: Vec2, uv_b: Vec2, uv_c: Vec2) -> Option<Self> {
+        let area = edge(a, b, c);
+        if area.abs() <= 1e-6 {
+            return None;
+        }
+        let inverse_area = 1.0 / area;
+        let w0_step = (c.y - b.y) * inverse_area;
+        let w1_step = (a.y - c.y) * inverse_area;
+        Some(Self {
+            a,
+            b,
+            c,
+            uv_a,
+            uv_b,
+            uv_c,
+            min_x: a.x.min(b.x).min(c.x).floor().max(0.0) as u32,
+            max_x: a.x.max(b.x).max(c.x).ceil() as u32,
+            min_y: a.y.min(b.y).min(c.y).floor().max(0.0) as u32,
+            max_y: a.y.max(b.y).max(c.y).ceil() as u32,
+            inverse_area,
+            w0_step,
+            w1_step,
+            uv_step: (uv_a - uv_c) * w0_step + (uv_b - uv_c) * w1_step,
+        })
+    }
 }
 
 struct PreparedPart {
@@ -862,7 +1003,7 @@ struct Collector<'a> {
     width: u32,
     height: u32,
     canvas: Vec2,
-    textures: &'a [Bitmap],
+    textures: &'a [Texture],
     evaluation: &'a Evaluation,
     rig: &'a Rig,
     parts: RefCell<Vec<PreparedPart>>,
@@ -882,7 +1023,7 @@ impl<'a> Collector<'a> {
         width: u32,
         height: u32,
         canvas: Vec2,
-        textures: &'a [Bitmap],
+        textures: &'a [Texture],
         evaluation: &'a Evaluation,
         rig: &'a Rig,
         icon_only: bool,
@@ -968,14 +1109,9 @@ impl<'a> Collector<'a> {
             ) else {
                 continue;
             };
-            triangles.push(PreparedTriangle {
-                a,
-                b,
-                c,
-                uv_a,
-                uv_b,
-                uv_c,
-            });
+            if let Some(triangle) = PreparedTriangle::new(a, b, c, uv_a, uv_b, uv_c) {
+                triangles.push(triangle);
+            }
         }
         triangles
     }
@@ -1022,7 +1158,10 @@ impl InoxRenderer for Collector<'_> {
 
     fn on_begin_masked_content(&self) {
         self.commit_mask();
-        *self.mask_snapshot.borrow_mut() = Some(Arc::new(self.mask_accum.borrow().clone()));
+        let mut snapshot = self.mask_snapshot.borrow_mut();
+        if snapshot.is_none() {
+            *snapshot = Some(Arc::new(self.mask_accum.borrow().clone()));
+        }
         self.masked.set(true);
     }
 
@@ -1164,7 +1303,58 @@ fn alpha_bounds(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, u32, u32) {
         (0, 0, 0, 0)
     }
 }
-fn sample_bilinear(bitmap: &Bitmap, u: f32, v: f32) -> [f32; 4] {
+#[inline(always)]
+fn sample_bilinear(texture: &Texture, u: f32, v: f32) -> [f32; 4] {
+    let u = u.clamp(0.0, 1.0);
+    let v = v.clamp(0.0, 1.0);
+    let x = u * texture.width.saturating_sub(1) as f32;
+    let y = v * texture.height.saturating_sub(1) as f32;
+    let x0 = x.floor() as u32;
+    let y0 = y.floor() as u32;
+    let x1 = (x0 + 1).min(texture.width.saturating_sub(1));
+    let y1 = (y0 + 1).min(texture.height.saturating_sub(1));
+    let tx = x - x0 as f32;
+    let ty = y - y0 as f32;
+    let top = lerp4(
+        texture_texel(texture, x0, y0),
+        texture_texel(texture, x1, y0),
+        tx,
+    );
+    let bottom = lerp4(
+        texture_texel(texture, x0, y1),
+        texture_texel(texture, x1, y1),
+        tx,
+    );
+    lerp4(top, bottom, ty)
+}
+
+#[inline(always)]
+fn sample_bilinear_alpha(texture: &Texture, u: f32, v: f32) -> f32 {
+    let u = u.clamp(0.0, 1.0);
+    let v = v.clamp(0.0, 1.0);
+    let x = u * texture.width.saturating_sub(1) as f32;
+    let y = v * texture.height.saturating_sub(1) as f32;
+    let x0 = x.floor() as u32;
+    let y0 = y.floor() as u32;
+    let x1 = (x0 + 1).min(texture.width.saturating_sub(1));
+    let y1 = (y0 + 1).min(texture.height.saturating_sub(1));
+    let tx = x - x0 as f32;
+    let ty = y - y0 as f32;
+    let top = lerp(
+        texture_texel(texture, x0, y0)[3],
+        texture_texel(texture, x1, y0)[3],
+        tx,
+    );
+    let bottom = lerp(
+        texture_texel(texture, x0, y1)[3],
+        texture_texel(texture, x1, y1)[3],
+        tx,
+    );
+    lerp(top, bottom, ty)
+}
+
+#[inline(always)]
+fn sample_bitmap_bilinear(bitmap: &Bitmap, u: f32, v: f32) -> [f32; 4] {
     let u = u.clamp(0.0, 1.0);
     let v = v.clamp(0.0, 1.0);
     let x = u * bitmap.width.saturating_sub(1) as f32;
@@ -1175,12 +1365,26 @@ fn sample_bilinear(bitmap: &Bitmap, u: f32, v: f32) -> [f32; 4] {
     let y1 = (y0 + 1).min(bitmap.height.saturating_sub(1));
     let tx = x - x0 as f32;
     let ty = y - y0 as f32;
-    let top = lerp4(texel(bitmap, x0, y0), texel(bitmap, x1, y0), tx);
-    let bottom = lerp4(texel(bitmap, x0, y1), texel(bitmap, x1, y1), tx);
+    let top = lerp4(
+        bitmap_texel(bitmap, x0, y0),
+        bitmap_texel(bitmap, x1, y0),
+        tx,
+    );
+    let bottom = lerp4(
+        bitmap_texel(bitmap, x0, y1),
+        bitmap_texel(bitmap, x1, y1),
+        tx,
+    );
     lerp4(top, bottom, ty)
 }
 
-fn texel(bitmap: &Bitmap, x: u32, y: u32) -> [f32; 4] {
+#[inline(always)]
+fn texture_texel(texture: &Texture, x: u32, y: u32) -> [f32; 4] {
+    texture.rgba[(y * texture.width + x) as usize]
+}
+
+#[inline(always)]
+fn bitmap_texel(bitmap: &Bitmap, x: u32, y: u32) -> [f32; 4] {
     let index = ((y * bitmap.width + x) * 4) as usize;
     let pixel = &bitmap.rgba[index..index + 4];
     [
@@ -1191,6 +1395,12 @@ fn texel(bitmap: &Bitmap, x: u32, y: u32) -> [f32; 4] {
     ]
 }
 
+#[inline(always)]
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+#[inline(always)]
 fn lerp4(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
     [
         a[0] + (b[0] - a[0]) * t,
@@ -1239,6 +1449,7 @@ mod tests {
     #[ignore]
     fn benchmark_render_frames() {
         use std::time::Instant;
+        crate::configure_render_threads();
         let mut renderer = CatRenderer::new().expect("renderer");
         let state = visual(SceneKind::Keyboard);
         for _ in 0..20 {
@@ -1260,11 +1471,151 @@ mod tests {
         let start = Instant::now();
         for _ in 0..200 {
             renderer
-                .render(612, 354, 0.0, 1.0 / 30.0, &state, &[overlay.clone()])
+                .render(
+                    612,
+                    354,
+                    0.0,
+                    1.0 / 30.0,
+                    &state,
+                    std::slice::from_ref(&overlay),
+                )
                 .expect("overlay frame");
         }
         let with_overlay = start.elapsed() / 200;
         eprintln!("render baseline: plain={plain:?}, overlay={with_overlay:?}");
+    }
+
+    #[test]
+    #[ignore]
+    fn benchmark_model_stages() {
+        use std::time::{Duration, Instant};
+        crate::configure_render_threads();
+        let mut renderer = CatRenderer::new().expect("renderer");
+        renderer.canvas.resize(612, 354);
+        let state = visual(SceneKind::Keyboard);
+        let overrides = parameter_overrides(&state, 0.0);
+        let frames = 100u32;
+        let mut evaluate_time = Duration::ZERO;
+        let mut puppet_time = Duration::ZERO;
+        let mut collect_time = Duration::ZERO;
+        let mut draw_time = Duration::ZERO;
+        for _ in 0..frames {
+            let started = Instant::now();
+            let evaluation = renderer.scenes[1].rig.evaluate(&overrides);
+            evaluate_time += started.elapsed();
+
+            let started = Instant::now();
+            let puppet = &mut renderer.scenes[1].model.puppet;
+            puppet.begin_frame();
+            puppet.end_frame(1.0 / 60.0);
+            puppet_time += started.elapsed();
+
+            let started = Instant::now();
+            let collector = Collector::new(
+                612,
+                354,
+                renderer.scenes[1].canvas,
+                &renderer.scenes[1].textures,
+                &evaluation,
+                &renderer.scenes[1].rig,
+                false,
+            );
+            collector.draw(&renderer.scenes[1].model.puppet);
+            let (background_parts, foreground_parts) = collector.finish();
+            collect_time += started.elapsed();
+
+            renderer.canvas.clear();
+            let started = Instant::now();
+            renderer
+                .canvas
+                .draw_parts(background_parts, &renderer.scenes[1].textures);
+            renderer.canvas.draw_bitmap(&renderer.backgrounds.images[1]);
+            renderer
+                .canvas
+                .draw_parts(foreground_parts, &renderer.scenes[1].textures);
+            draw_time += started.elapsed();
+        }
+        eprintln!(
+            "model stages: evaluate={:?}, puppet={:?}, collect={:?}, draw={:?}",
+            evaluate_time / frames,
+            puppet_time / frames,
+            collect_time / frames,
+            draw_time / frames,
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn benchmark_raster_stages() {
+        use std::time::Instant;
+        crate::configure_render_threads();
+        let mut canvas = Canvas::new();
+        canvas.resize(612, 354);
+        canvas.clear();
+        let background = Bitmap::from_png(include_bytes!("../assets/backgrounds/keyboard.png"))
+            .expect("background");
+        let frames = 100;
+        let start = Instant::now();
+        for _ in 0..frames {
+            canvas.clear();
+            canvas.draw_bitmap(&background);
+        }
+        let background_time = start.elapsed() / frames;
+        let start = Instant::now();
+        for _ in 0..frames {
+            let _ = canvas.to_bgra(1.0, false);
+        }
+        let output_time = start.elapsed() / frames;
+        eprintln!("raster stages: background={background_time:?}, to_bgra={output_time:?}");
+    }
+
+    #[test]
+    fn triangle_uvs_stay_attached_to_the_correct_vertices() {
+        let texture = Texture {
+            width: 2,
+            height: 2,
+            rgba: vec![
+                [1.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0, 1.0],
+                [1.0, 1.0, 1.0, 1.0],
+            ],
+        };
+        let triangle = PreparedTriangle::new(
+            Vec2::new(0.5, 0.5),
+            Vec2::new(16.5, 0.5),
+            Vec2::new(0.5, 16.5),
+            Vec2::ZERO,
+            Vec2::X,
+            Vec2::Y,
+        )
+        .expect("triangle");
+        let mut canvas = Canvas::new();
+        canvas.resize(16, 16);
+        canvas.clear();
+        canvas.draw_parts(
+            vec![PreparedPart {
+                texture_id: 0,
+                zsort: 0.0,
+                order: 0,
+                opacity: 1.0,
+                tint: glam::Vec3::ONE,
+                triangles: vec![triangle],
+                mask: None,
+            }],
+            &[texture],
+        );
+
+        let pixel = |x: usize, y: usize| {
+            let index = (y * 16 + x) * 4;
+            &canvas.premultiplied[index..index + 4]
+        };
+        let origin = pixel(0, 0);
+        assert!(origin[0] > 0.99 && origin[1] < 0.01 && origin[2] < 0.01);
+        let right = pixel(15, 0);
+        assert!(right[1] > 0.8 && right[0] < 0.2);
+        let bottom = pixel(0, 15);
+        assert!(bottom[2] > 0.8 && bottom[0] < 0.2);
     }
 
     #[test]
@@ -1275,7 +1626,7 @@ mod tests {
                 .render(612, 354, 0.0, 0.0, &visual(scene), &[])
                 .expect("frame");
             assert!(
-                frame.chunks_exact(4).any(|pixel| pixel[3] != 0),
+                frame.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0),
                 "{scene:?} should render visible pixels"
             );
         }
@@ -1336,7 +1687,7 @@ mod tests {
         let frame = renderer
             .render(306, 177, 0.0, 0.0, &visual(SceneKind::Custom), &[])
             .expect("custom frame");
-        assert!(frame.chunks_exact(4).any(|pixel| pixel[3] != 0));
+        assert!(frame.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0));
         let with_key = renderer
             .render(
                 306,

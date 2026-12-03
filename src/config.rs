@@ -206,8 +206,10 @@ mod tests {
 
     #[test]
     fn model_scale_accepts_the_full_supported_range() {
-        let mut settings = Settings::default();
-        settings.scale = 0.1;
+        let mut settings = Settings {
+            scale: 0.1,
+            ..Settings::default()
+        };
         settings.clamp();
         assert_eq!(settings.scale, MIN_SCALE);
         settings.scale = 8.0;
@@ -217,8 +219,10 @@ mod tests {
 
     #[test]
     fn frame_limit_is_clamped_to_the_supported_range() {
-        let mut settings = Settings::default();
-        settings.fps_limit = 1;
+        let mut settings = Settings {
+            fps_limit: 1,
+            ..Settings::default()
+        };
         settings.clamp();
         assert_eq!(settings.fps_limit, MIN_FPS);
         settings.fps_limit = 1_000;
@@ -228,8 +232,10 @@ mod tests {
 
     #[test]
     fn render_quality_is_clamped_to_the_supported_range() {
-        let mut settings = Settings::default();
-        settings.render_quality = 1;
+        let mut settings = Settings {
+            render_quality: 1,
+            ..Settings::default()
+        };
         settings.clamp();
         assert_eq!(settings.render_quality, MIN_RENDER_QUALITY);
         settings.render_quality = 1_000;

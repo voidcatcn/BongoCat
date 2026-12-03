@@ -64,6 +64,7 @@ pub struct PetWindow {
     applied_scale: f32,
     loaded_custom_path: Option<PathBuf>,
     last_render_signature: Option<RenderSignature>,
+    last_overlays: Vec<KeyOverlay>,
     last_render_at: Option<f64>,
 }
 
@@ -86,8 +87,6 @@ struct RenderSignature {
     blink_closed: bool,
     width: u32,
     height: u32,
-    custom_model_path: Option<PathBuf>,
-    overlays: Vec<KeyOverlay>,
 }
 
 fn frame_interval(fps_limit: u32) -> f64 {
@@ -184,6 +183,7 @@ impl PetWindow {
             applied_scale: settings.scale,
             loaded_custom_path: settings.custom_model_path,
             last_render_signature: None,
+            last_overlays: Vec::new(),
             last_render_at: None,
         })
     }
@@ -458,10 +458,10 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
         blink_closed: crate::render::blink_closed(now as f32),
         width,
         height,
-        custom_model_path: state.settings.custom_model_path.clone(),
-        overlays: overlays.clone(),
     };
-    let should_render = force_render || state.last_render_signature.as_ref() != Some(&signature);
+    let should_render = force_render
+        || state.last_overlays.as_slice() != overlays.as_slice()
+        || state.last_render_signature.as_ref() != Some(&signature);
     let interval = frame_interval(state.settings.fps_limit);
     let draw_now = should_render && render_due(now, state.last_render_at, state.settings.fps_limit);
     if draw_now {
@@ -483,7 +483,11 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
                     planes: [pixels, Vec::new()],
                 };
                 match state.surface.push_bytes(frame, state.revision) {
-                    Ok(()) => state.last_render_signature = Some(signature),
+                    Ok(()) => {
+                        state.last_render_signature = Some(signature);
+                        state.last_overlays.clear();
+                        state.last_overlays.extend_from_slice(&overlays);
+                    }
                     Err(error) => eprintln!("提交猫咪帧失败: {error}"),
                 }
             }
@@ -498,7 +502,7 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
             Duration::from_secs_f64((interval - (now - last)).max(0.001))
         }
     } else {
-        Duration::from_millis(50)
+        Duration::from_millis(250)
     });
     ui_changed
 }
