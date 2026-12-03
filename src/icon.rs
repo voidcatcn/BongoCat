@@ -57,6 +57,8 @@ fn render_wave_icon() -> Result<RgbaImage> {
         scene: SceneKind::Standard,
         left_paw: 0.0,
         right_paw: 0.0,
+        keyboard_left: 0.0,
+        keyboard_right: 0.0,
         wave: 1.0,
         flip_vertical: false,
         pointer: Vec2::new(0.12, -0.08),

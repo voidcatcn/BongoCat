@@ -62,6 +62,8 @@ pub struct VisualState {
     pub scene: SceneKind,
     pub left_paw: f32,
     pub right_paw: f32,
+    pub keyboard_left: f32,
+    pub keyboard_right: f32,
     pub wave: f32,
     pub flip_vertical: bool,
     pub pointer: Vec2,
@@ -752,8 +754,7 @@ impl CatRenderer {
                     continue;
                 }
                 if let Some(bitmap) = key_images.get(overlay) {
-                    self.canvas
-                        .draw_bitmap_opacity(bitmap, f32::from(overlay.opacity) / 255.0);
+                    self.canvas.draw_bitmap(bitmap);
                 }
             }
         }
@@ -777,18 +778,21 @@ fn parameter_overrides(state: &VisualState, elapsed: f32) -> HashMap<&'static st
             values.insert("鼠标Y", Vec2::new(state.pointer.y * 30.0, 0.0));
             values.insert("鼠标左键按下", Vec2::new(state.left_paw, 0.0));
             values.insert("鼠标右键按下", Vec2::new(state.right_paw, 0.0));
-            values.insert("键盘按下", Vec2::new(state.left_paw, 0.0));
+            values.insert(
+                "键盘按下",
+                Vec2::new(state.keyboard_left.max(state.keyboard_right), 0.0),
+            );
             values.insert(
                 "角度",
                 Vec2::new(state.pointer.x * 30.0, state.pointer.y * 30.0),
             );
         }
         SceneKind::Keyboard => {
-            values.insert("左手按下", Vec2::new(state.left_paw, 0.0));
-            values.insert("右手按下", Vec2::new(state.right_paw, 0.0));
+            values.insert("左手按下", Vec2::new(state.keyboard_left, 0.0));
+            values.insert("右手按下", Vec2::new(state.keyboard_right, 0.0));
             values.insert(
                 "角度",
-                Vec2::new((state.right_paw - state.left_paw) * 12.0, 0.0),
+                Vec2::new((state.keyboard_right - state.keyboard_left) * 12.0, 0.0),
             );
         }
         SceneKind::Custom => {
@@ -796,8 +800,14 @@ fn parameter_overrides(state: &VisualState, elapsed: f32) -> HashMap<&'static st
             values.insert("鼠标Y", Vec2::new(state.pointer.y * 30.0, 0.0));
             values.insert("鼠标左键按下", Vec2::new(state.left_paw, 0.0));
             values.insert("鼠标右键按下", Vec2::new(state.right_paw, 0.0));
-            values.insert("左手按下", Vec2::new(state.left_paw, 0.0));
-            values.insert("右手按下", Vec2::new(state.right_paw, 0.0));
+            values.insert(
+                "左手按下",
+                Vec2::new(state.keyboard_left.max(state.left_paw), 0.0),
+            );
+            values.insert(
+                "右手按下",
+                Vec2::new(state.keyboard_right.max(state.right_paw), 0.0),
+            );
             values.insert("左摇杆X", Vec2::new(state.left_stick.x * 30.0, 0.0));
             values.insert("左摇杆Y", Vec2::new(state.left_stick.y * 30.0, 0.0));
             values.insert("右摇杆X", Vec2::new(state.right_stick.x * 30.0, 0.0));
@@ -1214,6 +1224,8 @@ mod tests {
             scene,
             left_paw: 0.0,
             right_paw: 0.0,
+            keyboard_left: 0.0,
+            keyboard_right: 0.0,
             wave: 0.0,
             flip_vertical: false,
             pointer: Vec2::ZERO,
@@ -1244,7 +1256,6 @@ mod tests {
         let overlay = KeyOverlay {
             asset: "KeyA",
             side: KeySide::Left,
-            opacity: u8::MAX,
         };
         let start = Instant::now();
         for _ in 0..200 {
@@ -1336,7 +1347,6 @@ mod tests {
                 &[KeyOverlay {
                     asset: "KeyA",
                     side: KeySide::Left,
-                    opacity: u8::MAX,
                 }],
             )
             .expect("custom key overlay frame");
@@ -1379,7 +1389,6 @@ mod tests {
         let overlay = KeyOverlay {
             asset: "KeyA",
             side: KeySide::Left,
-            opacity: u8::MAX,
         };
         let pressed = renderer
             .render(306, 177, 0.0, 0.0, &visual(SceneKind::Keyboard), &[overlay])
@@ -1393,60 +1402,14 @@ mod tests {
     }
 
     #[test]
-    fn fading_key_overlay_is_weaker_than_a_full_overlay() {
-        let mut renderer = CatRenderer::new().expect("renderer should initialize");
-        let idle = renderer
-            .render(306, 177, 0.0, 0.0, &visual(SceneKind::Keyboard), &[])
-            .expect("idle frame");
-        let full = renderer
-            .render(
-                306,
-                177,
-                0.0,
-                0.0,
-                &visual(SceneKind::Keyboard),
-                &[KeyOverlay {
-                    asset: "KeyA",
-                    side: KeySide::Left,
-                    opacity: u8::MAX,
-                }],
-            )
-            .expect("full overlay frame");
-        let half = renderer
-            .render(
-                306,
-                177,
-                0.0,
-                0.0,
-                &visual(SceneKind::Keyboard),
-                &[KeyOverlay {
-                    asset: "KeyA",
-                    side: KeySide::Left,
-                    opacity: 128,
-                }],
-            )
-            .expect("half overlay frame");
-        let difference = |frame: &[u8]| {
-            idle.iter()
-                .zip(frame)
-                .map(|(left, right)| u64::from(left.abs_diff(*right)))
-                .sum::<u64>()
-        };
-        let full_difference = difference(&full);
-        let half_difference = difference(&half);
-        assert!(half_difference > 0);
-        assert!(half_difference < full_difference);
-    }
-
-    #[test]
     fn input_parameters_change_the_rendered_pixels() {
         let mut renderer = CatRenderer::new().expect("renderer should initialize");
         let idle = renderer
             .render(306, 177, 0.0, 0.0, &visual(SceneKind::Keyboard), &[])
             .expect("idle frame");
         let mut pressed = visual(SceneKind::Keyboard);
-        pressed.left_paw = 1.0;
-        pressed.right_paw = 0.8;
+        pressed.keyboard_left = 1.0;
+        pressed.keyboard_right = 0.8;
         let active = renderer
             .render(306, 177, 0.0, 0.0, &pressed, &[])
             .expect("active frame");

@@ -46,8 +46,10 @@ pub struct PetWindow {
     mirror: Option<bool>,
     last_left_hits: u32,
     last_right_hits: u32,
+
     left_pulse: PawPulse,
     right_pulse: PawPulse,
+
     pointer: glam::Vec2,
     left_stick: glam::Vec2,
     right_stick: glam::Vec2,
@@ -56,6 +58,7 @@ pub struct PetWindow {
     drag_origin: Option<(i32, i32)>,
     drag_pointer_origin: Option<(i32, i32)>,
     debug_paws: Option<(f32, f32)>,
+    debug_keyboard_paws: Option<(f32, f32)>,
     debug_wave: Option<f32>,
     debug_opacity: Option<f32>,
     applied_scale: f32,
@@ -69,6 +72,8 @@ struct RenderSignature {
     scene: SceneKind,
     left_paw: i32,
     right_paw: i32,
+    keyboard_left: i32,
+    keyboard_right: i32,
     wave: i32,
     pointer_x: i32,
     pointer_y: i32,
@@ -110,14 +115,6 @@ fn should_return_to_idle(
         && !left_held
         && !right_held
         && idle_seconds >= INPUT_IDLE_RETURN_SECONDS
-}
-
-fn overlays_for_scene(shared: &Shared, scene: SceneKind, show_all: bool) -> Vec<KeyOverlay> {
-    if scene == SceneKind::Custom {
-        shared.pressed_overlays(show_all)
-    } else {
-        Vec::new()
-    }
 }
 
 fn pointer_from_bounds(mouse_x: i32, mouse_y: i32, bounds: ((i32, i32), (u32, u32))) -> glam::Vec2 {
@@ -169,8 +166,10 @@ impl PetWindow {
             mirror: None,
             last_left_hits: 0,
             last_right_hits: 0,
+
             left_pulse: PawPulse::default(),
             right_pulse: PawPulse::default(),
+
             pointer: glam::Vec2::ZERO,
             left_stick: glam::Vec2::ZERO,
             right_stick: glam::Vec2::ZERO,
@@ -179,6 +178,7 @@ impl PetWindow {
             drag_origin: None,
             drag_pointer_origin: None,
             debug_paws: None,
+            debug_keyboard_paws: None,
             debug_wave: None,
             debug_opacity: None,
             applied_scale: settings.scale,
@@ -378,11 +378,12 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     }
 
     let (left_held, right_held) = state.shared.held_sides();
+    let (keyboard_left_held, keyboard_right_held) = state.shared.keyboard_held_sides();
     let mut input_kind = state.shared.last_input();
     if should_return_to_idle(
         input_kind,
-        left_held,
-        right_held,
+        left_held || keyboard_left_held,
+        right_held || keyboard_right_held,
         state.shared.idle_seconds(),
     ) {
         state.shared.set_last_input(InputKind::Idle);
@@ -396,6 +397,14 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
         .debug_paws
         .map(|paws| paws.1)
         .unwrap_or_else(|| state.right_pulse.update(now, dt, right_held));
+    let keyboard_left = state
+        .debug_keyboard_paws
+        .map(|paws| paws.0)
+        .unwrap_or(keyboard_left_held as u8 as f32);
+    let keyboard_right = state
+        .debug_keyboard_paws
+        .map(|paws| paws.1)
+        .unwrap_or(keyboard_right_held as u8 as f32);
 
     let scene = SceneKind::from_choice(state.settings.model_choice, input_kind);
     let (left_stick, right_stick) = state.shared.gamepad_sticks();
@@ -414,12 +423,16 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     );
     let width = (PET_BASE_WIDTH * scale).round() as u32;
     let height = (PET_BASE_HEIGHT * scale).round() as u32;
-    let overlays = overlays_for_scene(&state.shared, scene, state.settings.show_all_pressed_keys);
+    let overlays = state
+        .shared
+        .pressed_overlays(state.settings.show_all_pressed_keys);
     let wave = state.debug_wave.unwrap_or(0.0);
     let visual = VisualState {
         scene,
         left_paw,
         right_paw,
+        keyboard_left,
+        keyboard_right,
         wave,
         flip_vertical: state.settings.flip_vertical,
         pointer: state.pointer,
@@ -431,6 +444,8 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
         scene,
         left_paw: visual_key(left_paw),
         right_paw: visual_key(right_paw),
+        keyboard_left: visual_key(keyboard_left),
+        keyboard_right: visual_key(keyboard_right),
         wave: visual_key(wave),
         pointer_x: visual_key(state.pointer.x),
         pointer_y: visual_key(state.pointer.y),
@@ -529,12 +544,12 @@ fn pet_scene_wave(state: &mut PetWindow) {
 
 fn pet_scene_keyboard_left(state: &mut PetWindow) {
     state.shared.set_last_input(InputKind::Keyboard);
-    state.debug_paws = Some((1.0, 0.0));
+    state.debug_keyboard_paws = Some((1.0, 0.0));
 }
 
 fn pet_scene_keyboard_right(state: &mut PetWindow) {
     state.shared.set_last_input(InputKind::Keyboard);
-    state.debug_paws = Some((0.0, 1.0));
+    state.debug_keyboard_paws = Some((0.0, 1.0));
 }
 
 fn pet_scene_gamepad(state: &mut PetWindow) {
@@ -1957,19 +1972,6 @@ mod tests {
             false,
             INPUT_IDLE_RETURN_SECONDS
         ));
-    }
-
-    #[test]
-    fn builtin_models_use_only_their_model_hands() {
-        let shared = Shared::new(Settings::default());
-        shared.press_keyboard("KeyA", "KeyA", crate::shared::KeySide::Left);
-        assert!(overlays_for_scene(&shared, SceneKind::Standard, false).is_empty());
-        assert!(overlays_for_scene(&shared, SceneKind::Keyboard, false).is_empty());
-        assert!(overlays_for_scene(&shared, SceneKind::Gamepad, false).is_empty());
-        assert_eq!(
-            overlays_for_scene(&shared, SceneKind::Custom, false).len(),
-            1
-        );
     }
 
     #[test]
