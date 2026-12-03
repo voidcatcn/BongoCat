@@ -75,14 +75,21 @@ struct Bitmap {
 impl Bitmap {
     fn decode(bytes: &[u8]) -> Result<Self> {
         let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
-            .context("解码 PNG 资产失败")?
+            .context("解码 PNG 资源失败")?
             .into_rgba8();
         let width = image.width();
         let height = image.height();
         let rgba = image.into_raw();
         let bounds = alpha_bounds(width, height, &rgba);
-        let opaque = bounds == (0, 0, width, height)
-            && rgba
+        let (left, top, bounds_width, bounds_height) = bounds;
+        let mut cropped = Vec::with_capacity(bounds_width as usize * bounds_height as usize * 4);
+        for y in top..top + bounds_height {
+            let start = ((y * width + left) * 4) as usize;
+            let end = start + bounds_width as usize * 4;
+            cropped.extend_from_slice(&rgba[start..end]);
+        }
+        let opaque = !cropped.is_empty()
+            && cropped
                 .as_chunks::<4>()
                 .0
                 .iter()
@@ -90,7 +97,7 @@ impl Bitmap {
         Ok(Self {
             width,
             height,
-            rgba,
+            rgba: cropped,
             bounds,
             opaque,
         })
@@ -290,12 +297,18 @@ struct SceneBundle {
 
 impl SceneBundle {
     fn new(data: &[u8]) -> Result<Self> {
-        let InpModel { model, rig, canvas } = load_inp(data)?;
+        let InpModel {
+            mut model,
+            rig,
+            canvas,
+        } = load_inp(data)?;
         let textures = model
             .textures
             .iter()
             .map(|texture| Texture::from_inp_texture(&texture.data))
             .collect::<Result<Vec<_>>>()?;
+        model.textures.clear();
+        model.textures.shrink_to_fit();
         Ok(Self {
             model,
             rig,
@@ -368,14 +381,15 @@ impl Canvas {
         // 612x354 canvas size. Avoid four texel fetches plus bilerp when the
         // bitmap already maps 1:1 onto the destination canvas.
         if bitmap.width == canvas_width && bitmap.height == canvas_height {
+            let source_width = width as usize;
             let (source_pixels, remainder) = bitmap.rgba.as_chunks::<4>();
             let (target_pixels, destination_remainder) = self.premultiplied.as_chunks_mut::<4>();
             debug_assert!(remainder.is_empty() && destination_remainder.is_empty());
             for y in dest_top..dest_bottom {
-                let source_row = &source_pixels[y as usize * canvas_width as usize..];
+                let source_row = &source_pixels[(y - top) as usize * source_width..];
                 let target_row = &mut target_pixels[y as usize * canvas_width as usize..];
                 for x in dest_left..dest_right {
-                    let source = source_row[x as usize];
+                    let source = source_row[(x - dest_left) as usize];
                     let alpha = (source[3] as f32 / 255.0) * opacity;
                     if alpha <= f32::EPSILON {
                         continue;
@@ -1406,7 +1420,11 @@ fn texture_texel(texture: &Texture, x: u32, y: u32) -> [f32; 4] {
 
 #[inline(always)]
 fn bitmap_texel(bitmap: &Bitmap, x: u32, y: u32) -> [f32; 4] {
-    let index = ((y * bitmap.width + x) * 4) as usize;
+    let (left, top, width, height) = bitmap.bounds;
+    if width == 0 || height == 0 || x < left || y < top || x >= left + width || y >= top + height {
+        return [0.0; 4];
+    }
+    let index = (((y - top) * width + x - left) * 4) as usize;
     let pixel = &bitmap.rgba[index..index + 4];
     [
         pixel[0] as f32 / 255.0,
@@ -1666,6 +1684,21 @@ mod tests {
             renderer.active.as_ref().map(|(key, _)| key),
             Some(RenderSetKey::Builtin(2))
         ));
+    }
+
+    #[test]
+    fn key_artwork_is_cropped_to_visible_bounds() {
+        let bank = KeyImageBank::from_embedded(key_images::LEFT, key_images::KEYBOARD_RIGHT)
+            .expect("key artwork");
+        let mut full_bytes = 0usize;
+        let mut cropped_bytes = 0usize;
+        for bitmap in bank.left.values().chain(bank.right.values()) {
+            let (_, _, width, height) = bitmap.bounds;
+            assert_eq!(bitmap.rgba.len(), width as usize * height as usize * 4);
+            full_bytes += bitmap.width as usize * bitmap.height as usize * 4;
+            cropped_bytes += bitmap.rgba.len();
+        }
+        assert!(cropped_bytes * 4 < full_bytes);
     }
 
     #[test]
