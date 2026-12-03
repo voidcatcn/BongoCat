@@ -13,7 +13,7 @@ pub const MAX_FPS: u32 = 144;
 pub const MIN_RENDER_QUALITY: u32 = 50;
 pub const MAX_RENDER_QUALITY: u32 = 200;
 const DEFAULT_RENDER_QUALITY: u32 = 100;
-const DEFAULT_FPS: u32 = 60;
+const DEFAULT_FPS: u32 = 30;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

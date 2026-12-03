@@ -30,6 +30,7 @@ const APP_TITLE: TextStyle = TextStyle::new(20.0, 650.0);
 const SECTION_TITLE: TextStyle = TextStyle::new(12.0, 600.0);
 const MAX_RENDER_SCALE: f32 = 1.5;
 const INPUT_IDLE_RETURN_SECONDS: f32 = 0.7;
+const POINTER_RENDER_FPS: u32 = 30;
 
 pub struct PetWindow {
     shared: Arc<Shared>,
@@ -89,12 +90,40 @@ struct RenderSignature {
     height: u32,
 }
 
+impl RenderSignature {
+    fn same_except_pointer(&self, other: &Self) -> bool {
+        self.scene == other.scene
+            && self.left_paw == other.left_paw
+            && self.right_paw == other.right_paw
+            && self.keyboard_left == other.keyboard_left
+            && self.keyboard_right == other.keyboard_right
+            && self.wave == other.wave
+            && self.left_stick_x == other.left_stick_x
+            && self.left_stick_y == other.left_stick_y
+            && self.right_stick_x == other.right_stick_x
+            && self.right_stick_y == other.right_stick_y
+            && self.opacity == other.opacity
+            && self.flip_vertical == other.flip_vertical
+            && self.blink_closed == other.blink_closed
+            && self.width == other.width
+            && self.height == other.height
+    }
+}
+
 fn frame_interval(fps_limit: u32) -> f64 {
     1.0 / fps_limit.clamp(MIN_FPS, MAX_FPS) as f64
 }
 
 fn render_due(now: f64, last_render_at: Option<f64>, fps_limit: u32) -> bool {
     last_render_at.is_none_or(|last| now - last >= frame_interval(fps_limit))
+}
+
+fn effective_render_fps(fps_limit: u32, pointer_only: bool) -> u32 {
+    if pointer_only {
+        fps_limit.min(POINTER_RENDER_FPS)
+    } else {
+        fps_limit
+    }
 }
 
 fn render_scale_for(display_scale: f32, model_scale: f32, render_quality: u32) -> f32 {
@@ -459,11 +488,18 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
         width,
         height,
     };
+    let overlays_changed = state.last_overlays.as_slice() != overlays.as_slice();
+    let pointer_only = !overlays_changed
+        && state
+            .last_render_signature
+            .as_ref()
+            .is_some_and(|last| signature.same_except_pointer(last));
     let should_render = force_render
-        || state.last_overlays.as_slice() != overlays.as_slice()
+        || overlays_changed
         || state.last_render_signature.as_ref() != Some(&signature);
-    let interval = frame_interval(state.settings.fps_limit);
-    let draw_now = should_render && render_due(now, state.last_render_at, state.settings.fps_limit);
+    let target_fps = effective_render_fps(state.settings.fps_limit, pointer_only);
+    let interval = frame_interval(target_fps);
+    let draw_now = should_render && render_due(now, state.last_render_at, target_fps);
     if draw_now {
         state.last_render_at = Some(now);
         match state
@@ -2294,6 +2330,14 @@ mod tests {
             false,
             INPUT_IDLE_RETURN_SECONDS
         ));
+    }
+
+    #[test]
+    fn pointer_only_frames_use_the_lower_pointer_rate() {
+        assert_eq!(effective_render_fps(60, true), POINTER_RENDER_FPS);
+        assert_eq!(effective_render_fps(144, true), POINTER_RENDER_FPS);
+        assert_eq!(effective_render_fps(24, true), 24);
+        assert_eq!(effective_render_fps(60, false), 60);
     }
 
     #[test]

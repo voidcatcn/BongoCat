@@ -1,6 +1,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -318,6 +320,97 @@ impl SceneBundle {
     }
 }
 
+const PART_CACHE_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+const MASK_CACHE_LIMIT_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Default)]
+struct MaskSnapshotCache {
+    width: u32,
+    height: u32,
+    bytes: usize,
+    entries: Vec<(u64, Arc<MaskSnapshot>)>,
+}
+
+impl MaskSnapshotCache {
+    fn prepare(&mut self, width: u32, height: u32) {
+        if self.width != width || self.height != height {
+            self.width = width;
+            self.height = height;
+            self.bytes = 0;
+            self.entries.clear();
+        }
+    }
+
+    fn get_or_insert(&mut self, hash: u64, pixels: &[f32]) -> Arc<MaskSnapshot> {
+        if let Some(index) = self.entries.iter().position(|(key, _)| *key == hash) {
+            let entry = self.entries.remove(index);
+            let snapshot = Arc::clone(&entry.1);
+            self.entries.push(entry);
+            return snapshot;
+        }
+        let snapshot = Arc::new(MaskSnapshot {
+            pixels: pixels.to_vec(),
+            hash,
+        });
+        let bytes = snapshot.pixels.len() * size_of::<f32>();
+        if bytes > MASK_CACHE_LIMIT_BYTES {
+            return snapshot;
+        }
+        while self.bytes.saturating_add(bytes) > MASK_CACHE_LIMIT_BYTES && !self.entries.is_empty()
+        {
+            let (_, removed) = self.entries.remove(0);
+            self.bytes = self
+                .bytes
+                .saturating_sub(removed.pixels.len() * size_of::<f32>());
+        }
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.entries.push((hash, Arc::clone(&snapshot)));
+        snapshot
+    }
+}
+
+#[derive(Default)]
+struct PartCache {
+    width: u32,
+    height: u32,
+    bytes: usize,
+    entries: Vec<PartCacheEntry>,
+}
+
+impl PartCache {
+    fn prepare(&mut self, width: u32, height: u32) {
+        if self.width != width || self.height != height {
+            self.width = width;
+            self.height = height;
+            self.bytes = 0;
+            self.entries.clear();
+        }
+    }
+
+    fn entry_mut(&mut self, index: usize) -> &mut PartCacheEntry {
+        if self.entries.len() <= index {
+            self.entries.resize_with(index + 1, PartCacheEntry::default);
+        }
+        &mut self.entries[index]
+    }
+}
+
+#[derive(Default)]
+struct PartCacheEntry {
+    key: Option<u64>,
+    stable: bool,
+    image: Option<CachedPartImage>,
+}
+
+struct CachedPartImage {
+    key: u64,
+    left: u32,
+    top: u32,
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
 struct Canvas {
     width: u32,
     height: u32,
@@ -455,12 +548,24 @@ impl Canvas {
             }
         }
     }
-    fn draw_parts(&mut self, mut parts: Vec<PreparedPart>, textures: &[Texture]) {
+    #[cfg(test)]
+    fn draw_parts(&mut self, parts: Vec<PreparedPart>, textures: &[Texture]) {
+        let mut cache = PartCache::default();
+        self.draw_parts_with_cache(parts, textures, &mut cache);
+    }
+
+    fn draw_parts_with_cache(
+        &mut self,
+        mut parts: Vec<PreparedPart>,
+        textures: &[Texture],
+        cache: &mut PartCache,
+    ) {
         parts.sort_by(|a, b| {
             b.zsort
                 .total_cmp(&a.zsort)
                 .then_with(|| a.order.cmp(&b.order))
         });
+        cache.prepare(self.width, self.height);
         for part in parts {
             if part.opacity <= f32::EPSILON {
                 continue;
@@ -468,13 +573,169 @@ impl Canvas {
             let Some(texture) = textures.get(part.texture_id) else {
                 continue;
             };
+            let key = prepared_part_key(&part, self.width, self.height);
+            cache.entry_mut(part.order);
+            if let Some(image) = cache.entries[part.order]
+                .image
+                .as_ref()
+                .filter(|image| image.key == key)
+            {
+                self.draw_cached_part(image);
+                cache.entries[part.order].key = Some(key);
+                cache.entries[part.order].stable = true;
+                continue;
+            }
+
+            let same_as_last = cache.entries[part.order].key == Some(key);
+            let stable_last_frame = cache.entries[part.order].stable;
+            if !same_as_last && let Some(old) = cache.entries[part.order].image.take() {
+                cache.bytes = cache.bytes.saturating_sub(old.pixels.len());
+            }
+            cache.entries[part.order].key = Some(key);
+            cache.entries[part.order].stable = same_as_last;
+
+            if same_as_last && stable_last_frame {
+                let old_bytes = cache.entries[part.order]
+                    .image
+                    .as_ref()
+                    .map_or(0, |image| image.pixels.len());
+                let required = prepared_part_bounds(&part, self.width, self.height)
+                    .map_or(0, |bounds| {
+                        (bounds.2 - bounds.0) as usize * (bounds.3 - bounds.1) as usize * 4
+                    });
+                let occupied = cache.bytes.saturating_sub(old_bytes);
+                if required > 0 && occupied.saturating_add(required) <= PART_CACHE_LIMIT_BYTES {
+                    if let Some(image) = self.build_cached_part(&part, texture) {
+                        cache.bytes = occupied.saturating_add(image.pixels.len());
+                        cache.entries[part.order].image = Some(image);
+                        let image = cache.entries[part.order].image.as_ref().unwrap();
+                        self.draw_cached_part(image);
+                        continue;
+                    }
+                } else {
+                    cache.entries[part.order].stable = false;
+                }
+            }
             self.draw_part(
                 &part.triangles,
                 texture,
                 part.tint,
                 part.opacity,
-                part.mask.as_ref().map(|mask| mask.as_slice()),
+                part.mask.as_ref().map(|mask| mask.pixels.as_slice()),
             );
+        }
+    }
+
+    fn build_cached_part(&self, part: &PreparedPart, texture: &Texture) -> Option<CachedPartImage> {
+        let (left, top, right, bottom) = prepared_part_bounds(part, self.width, self.height)?;
+        let width = right - left;
+        let height = bottom - top;
+        let mut triangles = Vec::new();
+        for triangle in &part.triangles {
+            if let Some(translated) = triangle.translated(left, top) {
+                triangles.push(translated);
+            }
+        }
+        let mut local = Canvas {
+            width,
+            height,
+            premultiplied: vec![0.0; width as usize * height as usize * 4],
+        };
+        let local_mask = part.mask.as_ref().map(|mask| {
+            let source_width = self.width as usize;
+            let row_width = width as usize;
+            let mut cropped = Vec::with_capacity(row_width * height as usize);
+            for y in top..bottom {
+                let start = y as usize * source_width + left as usize;
+                cropped.extend_from_slice(&mask.pixels[start..start + row_width]);
+            }
+            cropped
+        });
+        local.draw_part(
+            &triangles,
+            texture,
+            part.tint,
+            part.opacity,
+            local_mask.as_deref(),
+        );
+        let pixels = local
+            .premultiplied
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|pixel| {
+                [
+                    to_u8(pixel[0]),
+                    to_u8(pixel[1]),
+                    to_u8(pixel[2]),
+                    to_u8(pixel[3]),
+                ]
+            })
+            .collect();
+        Some(CachedPartImage {
+            key: prepared_part_key(part, self.width, self.height),
+            left,
+            top,
+            width,
+            height,
+            pixels,
+        })
+    }
+
+    fn draw_cached_part(&mut self, image: &CachedPartImage) {
+        let canvas_width = self.width as usize;
+        let row_values = canvas_width * 4;
+        let source_width = image.width as usize;
+        let source_row_values = source_width * 4;
+        let left = image.left as usize;
+        let top = image.top as usize;
+        let rows = image.height as usize;
+        let shade_row = |target_row: &mut [f32], source: &[u8]| {
+            for x in 0..source_width {
+                let source_index = x * 4;
+                let alpha = source[source_index + 3];
+                if alpha == 0 {
+                    continue;
+                }
+                let target_index = (left + x) * 4;
+                let pixel = &mut target_row[target_index..target_index + 4];
+                if alpha == u8::MAX {
+                    pixel.copy_from_slice(&[
+                        source[source_index] as f32 / 255.0,
+                        source[source_index + 1] as f32 / 255.0,
+                        source[source_index + 2] as f32 / 255.0,
+                        1.0,
+                    ]);
+                } else {
+                    let alpha = alpha as f32 / 255.0;
+                    let inverse = 1.0 - alpha;
+                    pixel[0] = source[source_index] as f32 / 255.0 + pixel[0] * inverse;
+                    pixel[1] = source[source_index + 1] as f32 / 255.0 + pixel[1] * inverse;
+                    pixel[2] = source[source_index + 2] as f32 / 255.0 + pixel[2] * inverse;
+                    pixel[3] = alpha + pixel[3] * inverse;
+                }
+            }
+        };
+        if rows.saturating_mul(source_width) >= 16_384 {
+            self.premultiplied
+                .par_chunks_mut(row_values)
+                .enumerate()
+                .skip(top)
+                .take(rows)
+                .for_each(|(y, row)| {
+                    let source_y = y - top;
+                    let source = &image.pixels
+                        [source_y * source_row_values..(source_y + 1) * source_row_values];
+                    shade_row(row, source);
+                });
+        } else {
+            for y in top..top + rows {
+                let source_y = y - top;
+                let source =
+                    &image.pixels[source_y * source_row_values..(source_y + 1) * source_row_values];
+                let start = y * row_values;
+                shade_row(&mut self.premultiplied[start..start + row_values], source);
+            }
         }
     }
 
@@ -688,6 +949,8 @@ struct RenderSet {
     background: Bitmap,
     split_background: bool,
     key_images: KeyImageBank,
+    part_cache: PartCache,
+    mask_cache: RefCell<MaskSnapshotCache>,
 }
 
 impl RenderSet {
@@ -713,6 +976,8 @@ impl RenderSet {
             background: Bitmap::from_png(background)?,
             split_background: index == 0,
             key_images,
+            part_cache: PartCache::default(),
+            mask_cache: RefCell::new(MaskSnapshotCache::default()),
         })
     }
 
@@ -739,6 +1004,8 @@ impl RenderSet {
             background,
             split_background: true,
             key_images,
+            part_cache: PartCache::default(),
+            mask_cache: RefCell::new(MaskSnapshotCache::default()),
         })
     }
 }
@@ -848,9 +1115,12 @@ impl CatRenderer {
             background,
             split_background,
             key_images,
+            part_cache,
+            mask_cache,
         } = &mut self.active.as_mut().expect("render set was loaded").1;
 
         self.canvas.resize(width, height);
+        mask_cache.get_mut().prepare(width, height);
         self.canvas.clear();
 
         let overrides = parameter_overrides(state, elapsed);
@@ -867,6 +1137,7 @@ impl CatRenderer {
             &bundle.textures,
             &evaluation,
             &bundle.rig,
+            mask_cache,
             icon_only,
         );
         collector.draw(&bundle.model.puppet);
@@ -875,16 +1146,20 @@ impl CatRenderer {
         if icon_only {
             let mut parts = background_parts;
             parts.extend(foreground_parts);
-            self.canvas.draw_parts(parts, &bundle.textures);
+            self.canvas
+                .draw_parts_with_cache(parts, &bundle.textures, part_cache);
         } else if *split_background {
-            self.canvas.draw_parts(background_parts, &bundle.textures);
+            self.canvas
+                .draw_parts_with_cache(background_parts, &bundle.textures, part_cache);
             self.canvas.draw_bitmap(background);
-            self.canvas.draw_parts(foreground_parts, &bundle.textures);
+            self.canvas
+                .draw_parts_with_cache(foreground_parts, &bundle.textures, part_cache);
         } else {
             self.canvas.draw_bitmap(background);
             let mut parts = background_parts;
             parts.extend(foreground_parts);
-            self.canvas.draw_parts(parts, &bundle.textures);
+            self.canvas
+                .draw_parts_with_cache(parts, &bundle.textures, part_cache);
         }
 
         if !icon_only {
@@ -979,6 +1254,7 @@ fn parameter_overrides(state: &VisualState, elapsed: f32) -> HashMap<&'static st
     values
 }
 
+#[derive(Clone)]
 struct PreparedTriangle {
     a: Vec2,
     b: Vec2,
@@ -997,6 +1273,18 @@ struct PreparedTriangle {
 }
 
 impl PreparedTriangle {
+    fn translated(&self, x: u32, y: u32) -> Option<Self> {
+        let offset = Vec2::new(x as f32, y as f32);
+        Self::new(
+            self.a - offset,
+            self.b - offset,
+            self.c - offset,
+            self.uv_a,
+            self.uv_b,
+            self.uv_c,
+        )
+    }
+
     fn new(a: Vec2, b: Vec2, c: Vec2, uv_a: Vec2, uv_b: Vec2, uv_c: Vec2) -> Option<Self> {
         let area = edge(a, b, c);
         if area.abs() <= 1e-6 {
@@ -1024,6 +1312,42 @@ impl PreparedTriangle {
     }
 }
 
+struct MaskSnapshot {
+    pixels: Vec<f32>,
+    hash: u64,
+}
+
+const MASK_HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
+
+#[inline]
+fn mix_mask_hash(hash: &mut u64, value: u64) {
+    *hash ^= value;
+    *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+}
+
+fn mix_mask_triangles(hash: &mut u64, triangles: &[PreparedTriangle]) {
+    mix_mask_hash(hash, triangles.len() as u64);
+    for triangle in triangles {
+        for value in [
+            triangle.a.x,
+            triangle.a.y,
+            triangle.b.x,
+            triangle.b.y,
+            triangle.c.x,
+            triangle.c.y,
+            triangle.uv_a.x,
+            triangle.uv_a.y,
+            triangle.uv_b.x,
+            triangle.uv_b.y,
+            triangle.uv_c.x,
+            triangle.uv_c.y,
+        ] {
+            mix_mask_hash(hash, u64::from(value.to_bits()));
+        }
+    }
+}
+
+#[derive(Clone)]
 struct PreparedPart {
     texture_id: usize,
     zsort: f32,
@@ -1031,7 +1355,65 @@ struct PreparedPart {
     opacity: f32,
     tint: glam::Vec3,
     triangles: Vec<PreparedTriangle>,
-    mask: Option<Arc<Vec<f32>>>,
+    mask: Option<Arc<MaskSnapshot>>,
+}
+
+fn prepared_part_bounds(
+    part: &PreparedPart,
+    width: u32,
+    height: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    let mut bounds: Option<(u32, u32, u32, u32)> = None;
+    for triangle in &part.triangles {
+        let right = triangle.max_x.min(width);
+        let bottom = triangle.max_y.min(height);
+        if triangle.min_x >= right || triangle.min_y >= bottom {
+            continue;
+        }
+        bounds = Some(
+            bounds.map_or((triangle.min_x, triangle.min_y, right, bottom), |current| {
+                (
+                    current.0.min(triangle.min_x),
+                    current.1.min(triangle.min_y),
+                    current.2.max(right),
+                    current.3.max(bottom),
+                )
+            }),
+        );
+    }
+    bounds
+}
+
+fn prepared_part_key(part: &PreparedPart, width: u32, height: u32) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    width.hash(&mut hasher);
+    height.hash(&mut hasher);
+    part.order.hash(&mut hasher);
+    part.texture_id.hash(&mut hasher);
+    part.opacity.to_bits().hash(&mut hasher);
+    part.tint.x.to_bits().hash(&mut hasher);
+    part.tint.y.to_bits().hash(&mut hasher);
+    part.tint.z.to_bits().hash(&mut hasher);
+    part.mask.as_ref().map(|mask| mask.hash).hash(&mut hasher);
+    for triangle in &part.triangles {
+        for value in [
+            triangle.a.x,
+            triangle.a.y,
+            triangle.b.x,
+            triangle.b.y,
+            triangle.c.x,
+            triangle.c.y,
+            triangle.uv_a.x,
+            triangle.uv_a.y,
+            triangle.uv_b.x,
+            triangle.uv_b.y,
+            triangle.uv_c.x,
+            triangle.uv_c.y,
+        ] {
+            value.to_bits().hash(&mut hasher);
+        }
+    }
+    hasher.finish()
 }
 
 struct Collector<'a> {
@@ -1045,7 +1427,9 @@ struct Collector<'a> {
     background_parts: RefCell<Vec<PreparedPart>>,
     mask_accum: RefCell<Vec<f32>>,
     mask_source: RefCell<Vec<f32>>,
-    mask_snapshot: RefCell<Option<Arc<Vec<f32>>>>,
+    mask_snapshot: RefCell<Option<Arc<MaskSnapshot>>>,
+    mask_cache: &'a RefCell<MaskSnapshotCache>,
+    mask_hash: Cell<u64>,
     mask_mode: Cell<u8>,
     source_dirty: Cell<bool>,
     masked: Cell<bool>,
@@ -1054,6 +1438,7 @@ struct Collector<'a> {
 }
 
 impl<'a> Collector<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         width: u32,
         height: u32,
@@ -1061,6 +1446,7 @@ impl<'a> Collector<'a> {
         textures: &'a [Texture],
         evaluation: &'a Evaluation,
         rig: &'a Rig,
+        mask_cache: &'a RefCell<MaskSnapshotCache>,
         icon_only: bool,
     ) -> Self {
         Self {
@@ -1075,6 +1461,8 @@ impl<'a> Collector<'a> {
             mask_accum: RefCell::new(Vec::new()),
             mask_source: RefCell::new(Vec::new()),
             mask_snapshot: RefCell::new(None),
+            mask_cache,
+            mask_hash: Cell::new(MASK_HASH_SEED),
             mask_mode: Cell::new(0),
             source_dirty: Cell::new(false),
             masked: Cell::new(false),
@@ -1177,16 +1565,22 @@ impl InoxRenderer for Collector<'_> {
             .resize((self.width * self.height) as usize, 0.0);
         self.masked.set(false);
         self.source_dirty.set(false);
+        self.mask_hash.set(MASK_HASH_SEED);
         *self.mask_snapshot.borrow_mut() = None;
     }
 
     fn on_begin_mask(&self, mask: &Mask) {
         self.commit_mask();
         self.mask_source.borrow_mut().fill(0.0);
-        self.mask_mode.set(match mask.mode {
+        let mode = match mask.mode {
             MaskMode::Mask => 0,
             MaskMode::Dodge => 1,
-        });
+        };
+        self.mask_mode.set(mode);
+        let mut hash = self.mask_hash.get();
+        mix_mask_hash(&mut hash, 0x6d61_736b);
+        mix_mask_hash(&mut hash, mode as u64);
+        self.mask_hash.set(hash);
         self.source_dirty.set(false);
         *self.mask_snapshot.borrow_mut() = None;
     }
@@ -1195,7 +1589,12 @@ impl InoxRenderer for Collector<'_> {
         self.commit_mask();
         let mut snapshot = self.mask_snapshot.borrow_mut();
         if snapshot.is_none() {
-            *snapshot = Some(Arc::new(self.mask_accum.borrow().clone()));
+            let hash = self.mask_hash.get();
+            let snapshot_value = self
+                .mask_cache
+                .borrow_mut()
+                .get_or_insert(hash, &self.mask_accum.borrow());
+            *snapshot = Some(snapshot_value);
         }
         self.masked.set(true);
     }
@@ -1240,6 +1639,12 @@ impl InoxRenderer for Collector<'_> {
         };
 
         if as_mask {
+            let mut hash = self.mask_hash.get();
+            mix_mask_hash(&mut hash, texture_id as u64);
+            mix_mask_hash(&mut hash, u64::from(opacity.to_bits()));
+            mix_mask_triangles(&mut hash, &triangles);
+            self.mask_hash.set(hash);
+
             let mut source = self.mask_source.borrow_mut();
             let canvas = Canvas {
                 width: self.width,
@@ -1521,7 +1926,34 @@ mod tests {
                 .expect("overlay frame");
         }
         let with_overlay = start.elapsed() / 200;
-        eprintln!("render baseline: plain={plain:?}, overlay={with_overlay:?}");
+        let mut typing = visual(SceneKind::Standard);
+        for _ in 0..20 {
+            renderer
+                .render(612, 354, 0.0, 1.0 / 60.0, &typing, &[])
+                .expect("typing warmup");
+        }
+        let start = Instant::now();
+        for frame in 0..200 {
+            typing.keyboard_left = if frame % 6 < 3 { 1.0 } else { 0.0 };
+            renderer
+                .render(612, 354, 0.0, 1.0 / 60.0, &typing, &[])
+                .expect("typing frame");
+        }
+        let typing_time = start.elapsed() / 200;
+        let (mask_entries, mask_bytes, part_bytes) = renderer
+            .active
+            .as_ref()
+            .map(|(_, set)| {
+                (
+                    set.mask_cache.borrow().entries.len(),
+                    set.mask_cache.borrow().bytes,
+                    set.part_cache.bytes,
+                )
+            })
+            .unwrap_or_default();
+        eprintln!(
+            "render baseline: plain={plain:?}, overlay={with_overlay:?}, typing={typing_time:?}, mask_entries={mask_entries}, mask_bytes={mask_bytes}, part_bytes={part_bytes}"
+        );
     }
 
     #[test]
@@ -1535,6 +1967,8 @@ mod tests {
             .expect("keyboard render set");
         let CatRenderer { active, canvas, .. } = &mut renderer;
         let set = &mut active.as_mut().expect("active render set").1;
+        let mut mask_cache = RefCell::new(MaskSnapshotCache::default());
+        mask_cache.get_mut().prepare(612, 354);
         let SceneBundle {
             model,
             rig,
@@ -1568,6 +2002,7 @@ mod tests {
                 textures,
                 &evaluation,
                 rig,
+                &mask_cache,
                 false,
             );
             collector.draw(&model.puppet);
@@ -1588,6 +2023,73 @@ mod tests {
             collect_time / frames,
             draw_time / frames,
         );
+    }
+
+    #[test]
+    #[ignore]
+    fn benchmark_part_costs() {
+        use std::time::Instant;
+        crate::configure_render_threads();
+        let mut renderer = CatRenderer::new().expect("renderer");
+        renderer
+            .ensure_render_set(RenderSetKey::Builtin(0))
+            .expect("standard render set");
+        let CatRenderer { active, .. } = &mut renderer;
+        let set = &mut active.as_mut().expect("active render set").1;
+        let mut state = visual(SceneKind::Standard);
+        state.keyboard_left = 1.0;
+        let overrides = parameter_overrides(&state, 0.0);
+        let evaluation = set.bundle.rig.evaluate(&overrides);
+        let puppet = &mut set.bundle.model.puppet;
+        puppet.begin_frame();
+        puppet.end_frame(1.0 / 60.0);
+        let mask_cache = RefCell::new(MaskSnapshotCache::default());
+        let collector = Collector::new(
+            612,
+            354,
+            set.bundle.canvas,
+            &set.bundle.textures,
+            &evaluation,
+            &set.bundle.rig,
+            &mask_cache,
+            false,
+        );
+        collector.draw(&set.bundle.model.puppet);
+        let (mut background, mut foreground) = collector.finish();
+        background.append(&mut foreground);
+        let mut rows = Vec::new();
+        for part in background {
+            let name = set
+                .bundle
+                .rig
+                .part(part.texture_id)
+                .map_or("unknown", |meta| meta.name.as_str())
+                .to_owned();
+            let mut canvas = Canvas::new();
+            canvas.resize(612, 354);
+            let start = Instant::now();
+            for _ in 0..10 {
+                canvas.clear();
+                canvas.draw_parts(vec![part.clone()], &set.bundle.textures);
+            }
+            let area = prepared_part_bounds(&part, 612, 354)
+                .map_or(0, |(left, top, right, bottom)| {
+                    (right - left) as u64 * (bottom - top) as u64
+                });
+            rows.push((
+                start.elapsed() / 10,
+                name,
+                part.triangles.len(),
+                part.mask.is_some(),
+                area,
+            ));
+        }
+        rows.sort_by_key(|row| std::cmp::Reverse(row.0));
+        for (time, name, triangles, masked, area) in rows {
+            eprintln!(
+                "part {name}: {time:?}, triangles={triangles}, masked={masked}, pixels={area}"
+            );
+        }
     }
 
     #[test]
@@ -1662,6 +2164,91 @@ mod tests {
         assert!(right[1] > 0.8 && right[0] < 0.2);
         let bottom = pixel(0, 15);
         assert!(bottom[2] > 0.8 && bottom[0] < 0.2);
+    }
+
+    #[test]
+    fn cached_masked_parts_match_direct_rendering() {
+        let texture = Texture {
+            width: 2,
+            height: 2,
+            rgba: vec![[1.0, 1.0, 1.0, 1.0]; 4],
+        };
+        let triangle = PreparedTriangle::new(
+            Vec2::new(0.5, 0.5),
+            Vec2::new(15.5, 0.5),
+            Vec2::new(0.5, 15.5),
+            Vec2::ZERO,
+            Vec2::X,
+            Vec2::Y,
+        )
+        .expect("triangle");
+        let mask = (0..16)
+            .flat_map(|y| (0..16).map(move |x| if x < 8 && y < 8 { 0.25 } else { 1.0 }))
+            .collect::<Vec<_>>();
+        let part = PreparedPart {
+            texture_id: 0,
+            zsort: 0.0,
+            order: 0,
+            opacity: 1.0,
+            tint: glam::Vec3::ONE,
+            triangles: vec![triangle],
+            mask: Some(Arc::new(MaskSnapshot {
+                pixels: mask.clone(),
+                hash: 42,
+            })),
+        };
+
+        let mut direct = Canvas::new();
+        direct.resize(16, 16);
+        direct.clear();
+        direct.draw_part(
+            &part.triangles,
+            &texture,
+            part.tint,
+            part.opacity,
+            Some(&mask),
+        );
+
+        let mut cached = Canvas::new();
+        cached.resize(16, 16);
+        let mut cache = PartCache::default();
+        for _ in 0..4 {
+            cached.clear();
+            cached.draw_parts_with_cache(
+                vec![part.clone()],
+                std::slice::from_ref(&texture),
+                &mut cache,
+            );
+        }
+
+        assert!(cache.entries[0].image.is_some());
+        for (direct_pixel, cached_pixel) in direct
+            .premultiplied
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(cached.premultiplied.as_chunks::<4>().0)
+        {
+            for (expected, actual) in direct_pixel.iter().zip(cached_pixel) {
+                assert!((expected - actual).abs() <= 2.0 / 255.0);
+            }
+        }
+    }
+
+    #[test]
+    fn mask_snapshots_are_reused_for_identical_masks() {
+        let mut cache = MaskSnapshotCache::default();
+        cache.prepare(2, 2);
+        let pixels = vec![0.0, 0.25, 0.5, 1.0];
+        let first = cache.get_or_insert(7, &pixels);
+        let second = cache.get_or_insert(7, &pixels);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(cache.bytes, pixels.len() * size_of::<f32>());
+        assert_eq!(first.pixels, pixels);
+
+        cache.prepare(3, 2);
+        assert!(cache.entries.is_empty());
+        assert_eq!(cache.bytes, 0);
     }
 
     #[test]
@@ -1838,8 +2425,14 @@ mod tests {
     #[test]
     fn input_parameters_change_the_rendered_pixels() {
         let mut renderer = CatRenderer::new().expect("renderer should initialize");
+        let state = visual(SceneKind::Keyboard);
+        for _ in 0..4 {
+            renderer
+                .render(306, 177, 0.0, 0.0, &state, &[])
+                .expect("idle warmup");
+        }
         let idle = renderer
-            .render(306, 177, 0.0, 0.0, &visual(SceneKind::Keyboard), &[])
+            .render(306, 177, 0.0, 0.0, &state, &[])
             .expect("idle frame");
         let mut pressed = visual(SceneKind::Keyboard);
         pressed.keyboard_left = 1.0;

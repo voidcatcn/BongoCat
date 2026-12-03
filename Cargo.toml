@@ -28,8 +28,9 @@ ureq = { version = "2.12", features = ["json"] }
 sys-locale = "0.3"
 
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
+panic = "abort"
 strip = "symbols"
 
 [patch.crates-io]
