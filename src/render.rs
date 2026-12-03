@@ -2078,10 +2078,9 @@ mod tests {
                 )
             })
             .unwrap_or_default();
-        let cache_level = renderer.adaptive.level();
         let budget = renderer.adaptive.budget();
         eprintln!(
-            "render baseline: plain={plain:?}, overlay={with_overlay:?}, typing={typing_time:?}, cache_level={cache_level}, part_limit={}, mask_limit={}, mask_entries={mask_entries}, mask_bytes={mask_bytes}, part_bytes={part_bytes}, background_bytes={background_bytes}",
+            "render baseline: plain={plain:?}, overlay={with_overlay:?}, typing={typing_time:?}, part_limit={}, mask_limit={}, mask_entries={mask_entries}, mask_bytes={mask_bytes}, part_bytes={part_bytes}, background_bytes={background_bytes}",
             budget.part_bytes, budget.mask_bytes
         );
     }
