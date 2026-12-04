@@ -56,6 +56,7 @@ pub struct Settings {
     pub autostart: bool,
     pub auto_check_updates: bool,
     pub typing_characters: u64,
+    pub typing_stats_enabled: bool,
     pub legacy_migration_version: u32,
 }
 
@@ -89,6 +90,7 @@ impl Default for Settings {
             autostart: false,
             auto_check_updates: true,
             typing_characters: 0,
+            typing_stats_enabled: true,
             legacy_migration_version: 0,
         }
     }
@@ -295,6 +297,7 @@ mod tests {
     #[test]
     fn older_settings_files_gain_legacy_input_defaults() {
         let mut settings: Settings = serde_json::from_str("{}").expect("empty settings");
+        assert!(settings.typing_stats_enabled);
         settings.clamp();
         assert!(!settings.ignore_keyboard);
         assert!(!settings.ignore_pointer);

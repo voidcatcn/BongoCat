@@ -881,6 +881,11 @@ fn settings_header(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
     if state.shared.edit_mode() {
         header = header.child(compact_chip("正在编辑", theme, accent));
     }
+    header = header.child(compact_chip(
+        concat!("v", env!("CARGO_PKG_VERSION")),
+        theme,
+        accent,
+    ));
     header.child(status_chip(state.status.label(), theme, accent))
 }
 
@@ -1443,6 +1448,15 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
     let typing_card = card(theme)
         .key("typing-stats-card")
         .child(section_title("打字统计", theme))
+        .child(toggle_row(
+            "typing-stats-enabled",
+            "启用打字统计",
+            "关闭后暂停累计，已有统计会保留",
+            state.settings.typing_stats_enabled,
+            ToggleField::TypingStats,
+            theme,
+            accent,
+        ))
         .child(
             row()
                 .w_full()
@@ -1484,6 +1498,17 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
                 .wrap()
                 .font(type_::LABEL)
                 .color(theme.text_secondary),
+        )
+        .child(
+            action_button(
+                "clear-typing-stats",
+                "清除统计",
+                false,
+                theme,
+                accent,
+                clear_typing_stats,
+            )
+            .w_full(),
         );
 
     let migration_card = card(theme)
@@ -1706,6 +1731,7 @@ enum ToggleField {
     IdleHide,
     Autostart,
     AutoCheckUpdates,
+    TypingStats,
 }
 
 fn toggle_row(
@@ -1953,6 +1979,13 @@ fn set_model_scale(state: &mut SettingsWindowState, value: f32) {
     sync_settings(state);
 }
 
+fn clear_typing_stats(state: &mut SettingsWindowState, _tx: &mut Tx) {
+    state.shared.clear_typing_stats();
+    state.typing_session_characters = 0;
+    state.typing_total_characters = 0;
+    state.settings.typing_characters = 0;
+}
+
 fn start_update_check(state: &mut SettingsWindowState, tx: &mut Tx) {
     state.start_update_check();
     tx.instant();
@@ -2113,6 +2146,11 @@ fn toggle_field(state: &mut SettingsWindowState, field: ToggleField) {
                 }
                 Err(error) => eprintln!("切换开机自启动失败: {error:#}"),
             }
+        }
+        ToggleField::TypingStats => {
+            state.settings.typing_stats_enabled = !state.settings.typing_stats_enabled;
+            sync_settings(state);
+            persist(state);
         }
         ToggleField::AutoCheckUpdates => {
             state.settings.auto_check_updates = !state.settings.auto_check_updates;

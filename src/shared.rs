@@ -97,6 +97,7 @@ pub struct Shared {
     typing_characters_total: AtomicU64,
     typing_characters_session: AtomicU64,
     typing_stats_dirty: AtomicBool,
+    typing_stats_enabled: AtomicBool,
     started: Instant,
     last_activity_ms: AtomicU64,
 }
@@ -104,6 +105,7 @@ pub struct Shared {
 impl Shared {
     pub fn new(settings: Settings) -> Arc<Self> {
         let typing_characters = settings.typing_characters;
+        let typing_stats_enabled = settings.typing_stats_enabled;
         let keyboard_enabled = !settings.ignore_keyboard;
         let pointer_enabled = !settings.ignore_pointer;
         let gamepad_enabled = !settings.ignore_gamepad;
@@ -142,6 +144,7 @@ impl Shared {
             typing_characters_total: AtomicU64::new(typing_characters),
             typing_characters_session: AtomicU64::new(0),
             typing_stats_dirty: AtomicBool::new(false),
+            typing_stats_enabled: AtomicBool::new(typing_stats_enabled),
             started: Instant::now(),
             last_activity_ms: AtomicU64::new(0),
         })
@@ -191,6 +194,8 @@ impl Shared {
             !settings.ignore_pointer || settings.fade_on_hover,
             Ordering::Release,
         );
+        self.typing_stats_enabled
+            .store(settings.typing_stats_enabled, Ordering::Release);
         self.gamepad_enabled
             .store(!settings.ignore_gamepad, Ordering::Release);
         self.gamepad_dead_zone
@@ -225,13 +230,28 @@ impl Shared {
     }
 
     pub fn add_typing_characters(&self, count: u64) {
-        if count == 0 {
+        if count == 0 || !self.typing_stats_enabled() {
             return;
         }
         self.typing_characters_total
             .fetch_add(count, Ordering::Relaxed);
         self.typing_characters_session
             .fetch_add(count, Ordering::Relaxed);
+        self.typing_stats_dirty.store(true, Ordering::Release);
+    }
+
+    pub fn typing_stats_enabled(&self) -> bool {
+        self.typing_stats_enabled.load(Ordering::Acquire)
+    }
+
+    pub fn clear_typing_stats(&self) {
+        self.reset_typing_stats_counters();
+        self.persist_typing_stats();
+    }
+
+    fn reset_typing_stats_counters(&self) {
+        self.typing_characters_total.store(0, Ordering::Relaxed);
+        self.typing_characters_session.store(0, Ordering::Relaxed);
         self.typing_stats_dirty.store(true, Ordering::Release);
     }
 
@@ -624,6 +644,22 @@ mod tests {
         assert_eq!(shared.typing_stats(), (5, 5));
         shared.update_settings(|settings| settings.ignore_pointer = true);
         assert_eq!(shared.settings().typing_characters, 5);
+    }
+
+    #[test]
+    fn typing_stats_toggle_and_reset_work_without_disk_writes() {
+        let settings = Settings {
+            typing_stats_enabled: false,
+            ..Settings::default()
+        };
+        let shared = Shared::new(settings);
+        shared.add_typing_characters(9);
+        assert_eq!(shared.typing_stats(), (0, 0));
+        shared.update_settings(|settings| settings.typing_stats_enabled = true);
+        shared.add_typing_characters(4);
+        assert_eq!(shared.typing_stats(), (4, 4));
+        shared.reset_typing_stats_counters();
+        assert_eq!(shared.typing_stats(), (0, 0));
     }
 
     #[test]

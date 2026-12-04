@@ -153,7 +153,9 @@ fn spawn_ime_counter(shared: Arc<Shared>) {
         .spawn(move || {
             let mut tracker = CjkTypingTracker::default();
             while !shared.quit_requested() {
-                if shared.idle_seconds() <= IME_ACTIVE_WINDOW_SECONDS {
+                if shared.typing_stats_enabled()
+                    && shared.idle_seconds() <= IME_ACTIVE_WINDOW_SECONDS
+                {
                     shared.add_typing_characters(tracker.poll());
                 } else {
                     tracker.reset();

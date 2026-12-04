@@ -206,12 +206,14 @@ fn listen_keyboard_and_mouse(shared: Arc<Shared>) {
                 return;
             }
 
-            let shortcut_modifier =
-                control_left || control_right || alt_down || meta_left || meta_right;
-            shared.add_typing_characters(crate::typing_stats::count_key_press(
-                key,
-                shortcut_modifier,
-            ));
+            if shared.typing_stats_enabled() {
+                let shortcut_modifier =
+                    control_left || control_right || alt_down || meta_left || meta_right;
+                shared.add_typing_characters(crate::typing_stats::count_key_press(
+                    key,
+                    shortcut_modifier,
+                ));
+            }
             if let Some(binding) = keyboard_binding(key) {
                 shared.press_keyboard(binding.id, binding.asset, binding.side);
             }
