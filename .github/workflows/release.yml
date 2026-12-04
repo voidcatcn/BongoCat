@@ -58,7 +58,7 @@ jobs:
             -Backend anyinstaller/backend/backend.exe `
             -Output "dist/BongoCat.Setup.$version.exe" `
             -Icon assets/icons/bongocat-wave.ico
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-assets
           path: dist/*
@@ -103,7 +103,7 @@ jobs:
           Categories=Utility;
           EOF
           tar -C dist -czf "dist/$name.tar.gz" "$name"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-assets
           path: dist/*.tar.gz
@@ -171,7 +171,7 @@ jobs:
 
           codesign --force --deep --sign - "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "dist/BongoCat-v1.0.1-macos-universal.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-assets
           path: dist/BongoCat-v1.0.1-macos-universal.zip
@@ -185,7 +185,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
