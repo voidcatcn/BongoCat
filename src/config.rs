@@ -183,8 +183,14 @@ fn portable_root() -> Option<PathBuf> {
 }
 
 fn portable_root_from_executable(executable: &std::path::Path) -> Option<PathBuf> {
-    let directory = executable.parent()?.to_path_buf();
-    directory.join("portable").is_file().then_some(directory)
+    let directory = executable.parent()?;
+    if directory.join(".aip-install.toml").is_file() {
+        return None;
+    }
+    directory
+        .join("portable")
+        .is_file()
+        .then(|| directory.to_path_buf())
 }
 
 fn appdata_root() -> PathBuf {
@@ -224,6 +230,8 @@ mod tests {
             portable_root_from_executable(&executable),
             Some(root.clone())
         );
+        std::fs::write(root.join(".aip-install.toml"), []).unwrap();
+        assert_eq!(portable_root_from_executable(&executable), None);
         std::fs::remove_dir_all(root).ok();
     }
 

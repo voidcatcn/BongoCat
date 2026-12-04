@@ -1,6 +1,6 @@
 [package]
 name = "bongo-cat"
-version = "0.1.8"
+version = "1.0.0"
 edition = "2024"
 license = "MPL-2.0"
 description = "A small Inox2D desktop cat built with Rust and Rune"

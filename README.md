@@ -82,7 +82,7 @@ settings.json
 models\
 ```
 
-设置、窗口位置和自定义模型都会保存在程序目录。便携模式会强制关闭开机自启：启动时注销当前程序已有的自启项，设置页和托盘都不再提供启用入口。删除 `portable` 文件后恢复使用 `%APPDATA%\BongoCat`。程序目录需要具有写入权限。
+设置、窗口位置和自定义模型都会保存在程序目录。便携模式会强制关闭开机自启：启动时注销当前程序已有的自启项，设置页和托盘都不再提供启用入口。Anyinstaller 安装版通过 `.aip-install.toml` 收据强制使用 `%APPDATA%\BongoCat`，即使旧安装目录残留 `portable` 文件也不会误入便携模式。删除便携目录中的 `portable` 文件后恢复使用 `%APPDATA%\BongoCat`。程序目录需要具有写入权限。
 
 ```powershell
 New-Item -ItemType File -Name portable

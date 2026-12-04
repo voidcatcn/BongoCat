@@ -42,7 +42,6 @@ $payloadZip = Join-Path $buildRoot "payload.zip"
 New-Item -ItemType Directory -Path $payloadDir -Force | Out-Null
 
 Copy-Item -LiteralPath $Executable -Destination (Join-Path $payloadDir "BongoCat.exe") -Force
-[IO.File]::WriteAllBytes((Join-Path $payloadDir "portable"), [byte[]]@())
 Copy-Item -LiteralPath (Join-Path $repoRoot "README.md") -Destination $payloadDir -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot "THIRD_PARTY_NOTICES.md") -Destination $payloadDir -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot "LICENSE") -Destination $payloadDir -Force
