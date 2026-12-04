@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-v1.0.0
+  group: release-v1.0.1
   cancel-in-progress: false
 
 jobs:
@@ -36,14 +36,14 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/bongo-cat.exe "dist/BongoCat-v1.0.0-windows-x86_64.exe"
+          Copy-Item target/release/bongo-cat.exe "dist/BongoCat-v1.0.1-windows-x86_64.exe"
 
-          $portableDir = Join-Path $env:RUNNER_TEMP "BongoCat-v1.0.0-windows-x86_64-portable"
+          $portableDir = Join-Path $env:RUNNER_TEMP "BongoCat-v1.0.1-windows-x86_64-portable"
           New-Item -ItemType Directory -Force $portableDir | Out-Null
           Copy-Item target/release/bongo-cat.exe (Join-Path $portableDir "BongoCat.exe")
           New-Item -ItemType File (Join-Path $portableDir "portable") | Out-Null
           Copy-Item README.md, THIRD_PARTY_NOTICES.md, LICENSE $portableDir
-          Compress-Archive -Path $portableDir -DestinationPath "dist/BongoCat-v1.0.0-windows-x86_64-portable.zip" -CompressionLevel Optimal
+          Compress-Archive -Path $portableDir -DestinationPath "dist/BongoCat-v1.0.1-windows-x86_64-portable.zip" -CompressionLevel Optimal
           Get-ChildItem dist | Select-Object Name, Length
       - name: Build Anyinstaller installer
         shell: pwsh
@@ -87,7 +87,7 @@ jobs:
       - name: Package
         run: |
           set -euo pipefail
-          name=BongoCat-v1.0.0-linux-x86_64
+          name=BongoCat-v1.0.1-linux-x86_64
           mkdir -p "dist/$name"
           cp target/release/bongo-cat "dist/$name/BongoCat"
           cp assets/icons/bongocat-wave-256.png "dist/$name/bongocat.png"
@@ -158,8 +158,8 @@ jobs:
             <key>CFBundleName</key><string>BongoCat</string>
             <key>CFBundleDisplayName</key><string>BongoCat</string>
             <key>CFBundleIdentifier</key><string>cn.voidcat.bongocat</string>
-            <key>CFBundleVersion</key><string>1.0.0</string>
-            <key>CFBundleShortVersionString</key><string>1.0.0</string>
+            <key>CFBundleVersion</key><string>1.0.1</string>
+            <key>CFBundleShortVersionString</key><string>1.0.1</string>
             <key>CFBundleExecutable</key><string>BongoCat</string>
             <key>CFBundleIconFile</key><string>AppIcon</string>
             <key>CFBundlePackageType</key><string>APPL</string>
@@ -170,15 +170,15 @@ jobs:
           EOF
 
           codesign --force --deep --sign - "$app"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "dist/BongoCat-v1.0.0-macos-universal.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "dist/BongoCat-v1.0.1-macos-universal.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-assets
-          path: dist/BongoCat-v1.0.0-macos-universal.zip
+          path: dist/BongoCat-v1.0.1-macos-universal.zip
           if-no-files-found: error
 
   release:
-    name: Create v1.0.0 release
+    name: Create v1.0.1 release
     needs: [windows, linux, macos]
     runs-on: ubuntu-latest
     permissions:
@@ -200,8 +200,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create v1.0.0 dist/* \
+          gh release create v1.0.1 dist/* \
             --verify-tag \
-            --title "BongoCat v1.0.0" \
-            --notes-file .github/release-notes-v1.0.0.md \
+            --title "BongoCat v1.0.1" \
+            --notes-file .github/release-notes-v1.0.1.md \
             --latest
