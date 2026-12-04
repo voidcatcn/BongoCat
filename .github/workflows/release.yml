@@ -14,75 +14,14 @@ jobs:
   windows:
     name: Windows x86_64
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Checkout Anyinstaller packager
-        uses: actions/checkout@v7
-        with:
-          repository: Anyinstaller/packager
-          ref: b7bb306ada2de2e37dadd4374ac4119c3bfd1fd3
-          path: anyinstaller/packager
-      - name: Checkout Anyinstaller stub
-        uses: actions/checkout@v7
-        with:
-          repository: Anyinstaller/stub
-          ref: 868cc556b301b6b0ea99d5f160a9ca50ce48f8b0
-          path: anyinstaller/stub
-      - name: Checkout Anyinstaller client
-        uses: actions/checkout@v7
-        with:
-          repository: Anyinstaller/voidclient
-          ref: fcab6dc51ac5ec51d37dfbdb5732de5e25957a30
-          path: anyinstaller/voidclient
-      - name: Checkout Anyinstaller backend
-        uses: actions/checkout@v7
-        with:
-          repository: Anyinstaller/voidbackend
-          ref: dd2de685899b02399a40508066db02783a9a6f80
-          path: anyinstaller/voidbackend
-      - name: Cache Anyinstaller packager
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: anyinstaller/packager -> target
-          key: anyinstaller-packager
-      - name: Cache Anyinstaller stub
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: anyinstaller/stub -> target
-          key: anyinstaller-stub
-      - name: Cache Anyinstaller client
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: anyinstaller/voidclient -> target
-          key: anyinstaller-client
-      - name: Cache Anyinstaller backend
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: anyinstaller/voidbackend -> target
-          key: anyinstaller-backend
-      - name: Build Anyinstaller packager
-        working-directory: anyinstaller/packager
-        env:
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: link.exe
-        run: cargo build --release --locked
-      - name: Build Anyinstaller stub
-        working-directory: anyinstaller/stub
-        env:
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: link.exe
-        run: cargo build --release --locked
-      - name: Build Anyinstaller client
-        working-directory: anyinstaller/voidclient
-        env:
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: link.exe
-        run: cargo build --release --locked
-      - name: Build Anyinstaller backend
-        working-directory: anyinstaller/voidbackend
-        env:
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: link.exe
-        run: cargo build --release --locked
+      - name: Download Anyinstaller release components
+        shell: pwsh
+        run: ./.github/scripts/fetch-anyinstaller-release.ps1 -OutputRoot anyinstaller
       - name: Build with rust-lld
         run: cargo build --release --locked
       - name: Collect
@@ -105,10 +44,10 @@ jobs:
           ./.github/scripts/build-anyinstaller.ps1 `
             -Executable target/release/bongo-cat.exe `
             -Version $version `
-            -Packager anyinstaller/packager/target/release/packager.exe `
-            -Stub anyinstaller/stub/target/release/stub.exe `
-            -Client anyinstaller/voidclient/target/release/client.exe `
-            -Backend anyinstaller/voidbackend/target/release/backend.exe `
+            -Packager anyinstaller/packager/packager.exe `
+            -Stub anyinstaller/stub/stub.exe `
+            -Client anyinstaller/client/client.exe `
+            -Backend anyinstaller/backend/backend.exe `
             -Output "dist/BongoCat.Setup.$version.exe" `
             -Icon assets/icons/bongocat-wave.ico
       - uses: actions/upload-artifact@v4
