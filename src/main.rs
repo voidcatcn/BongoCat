@@ -16,6 +16,7 @@ mod render;
 mod rig;
 mod shared;
 mod tray;
+mod typing_stats;
 mod update;
 
 use app::build_windows;

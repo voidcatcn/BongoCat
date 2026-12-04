@@ -55,6 +55,7 @@ pub struct Settings {
     pub gamepad_dead_zone: f32,
     pub autostart: bool,
     pub auto_check_updates: bool,
+    pub typing_characters: u64,
     pub legacy_migration_version: u32,
 }
 
@@ -87,6 +88,7 @@ impl Default for Settings {
             gamepad_dead_zone: 0.18,
             autostart: false,
             auto_check_updates: true,
+            typing_characters: 0,
             legacy_migration_version: 0,
         }
     }

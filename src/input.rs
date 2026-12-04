@@ -161,6 +161,8 @@ pub fn spawn(shared: Arc<Shared>) {
         .name("bongo-global-input".to_owned())
         .spawn(move || listen_keyboard_and_mouse(keyboard_and_mouse));
 
+    crate::typing_stats::spawn(Arc::clone(&shared));
+
     let gamepad = Arc::clone(&shared);
     let _ = thread::Builder::new()
         .name("bongo-gamepad".to_owned())
@@ -171,6 +173,8 @@ fn listen_keyboard_and_mouse(shared: Arc<Shared>) {
     let mut control_left = false;
     let mut control_right = false;
     let mut alt_down = false;
+    let mut meta_left = false;
+    let mut meta_right = false;
     let mut hotkey_down = [false; 6];
 
     let result = rdev::listen(move |event| match event.event_type {
@@ -179,6 +183,8 @@ fn listen_keyboard_and_mouse(shared: Arc<Shared>) {
                 Key::ControlLeft => control_left = true,
                 Key::ControlRight => control_right = true,
                 Key::Alt => alt_down = true,
+                Key::MetaLeft => meta_left = true,
+                Key::MetaRight => meta_right = true,
                 _ => {}
             }
 
@@ -194,6 +200,12 @@ fn listen_keyboard_and_mouse(shared: Arc<Shared>) {
                 return;
             }
 
+            let shortcut_modifier =
+                control_left || control_right || alt_down || meta_left || meta_right;
+            shared.add_typing_characters(crate::typing_stats::count_key_press(
+                key,
+                shortcut_modifier,
+            ));
             if let Some(binding) = keyboard_binding(key) {
                 shared.press_keyboard(binding.id, binding.asset, binding.side);
             }
@@ -203,6 +215,8 @@ fn listen_keyboard_and_mouse(shared: Arc<Shared>) {
                 Key::ControlLeft => control_left = false,
                 Key::ControlRight => control_right = false,
                 Key::Alt => alt_down = false,
+                Key::MetaLeft => meta_left = false,
+                Key::MetaRight => meta_right = false,
                 _ => {}
             }
             if let Some(action) = hotkey_action(key) {

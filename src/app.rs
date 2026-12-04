@@ -666,6 +666,8 @@ pub struct SettingsWindow {
     settings: Settings,
     settings_version: u64,
     status: InputKind,
+    typing_session_characters: u64,
+    typing_total_characters: u64,
     import_receiver: Option<Receiver<Result<importer::ImportResult, String>>>,
     import_status: Option<String>,
     update_receiver: Option<Receiver<Result<Option<UpdateInfo>, String>>>,
@@ -681,11 +683,14 @@ impl SettingsWindow {
     pub fn new(shared: Arc<Shared>) -> Self {
         let settings = shared.settings();
         let status = shared.last_input();
+        let (typing_session_characters, typing_total_characters) = shared.typing_stats();
         let mut state = Self {
             shared,
             settings,
             settings_version: 0,
             status,
+            typing_session_characters,
+            typing_total_characters,
             import_receiver: None,
             import_status: None,
             update_receiver: None,
@@ -1433,6 +1438,54 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
                 .color(theme.text_secondary),
         );
 
+    let session_characters = state.typing_session_characters;
+    let total_characters = state.typing_total_characters;
+    let typing_card = card(theme)
+        .key("typing-stats-card")
+        .child(section_title("打字统计", theme))
+        .child(
+            row()
+                .w_full()
+                .gap(28.0)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .gap(2.0)
+                        .child(
+                            text(format!("{session_characters} 字"))
+                                .font(APP_TITLE)
+                                .color(theme.text),
+                        )
+                        .child(
+                            text("本次运行")
+                                .font(type_::LABEL)
+                                .color(theme.text_secondary),
+                        ),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .gap(2.0)
+                        .child(
+                            text(format!("{total_characters} 字"))
+                                .font(APP_TITLE)
+                                .color(theme.text),
+                        )
+                        .child(
+                            text("累计输入")
+                                .font(type_::LABEL)
+                                .color(theme.text_secondary),
+                        ),
+                ),
+        )
+        .child(
+            text("仅统计字符数量，不保存输入内容；中文 IME 按提交后的字符计数")
+                .w_full()
+                .wrap()
+                .font(type_::LABEL)
+                .color(theme.text_secondary),
+        );
+
     let migration_card = card(theme)
         .key("migration-card")
         .child(section_title("迁移与存储", theme))
@@ -1483,6 +1536,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
         .w_full()
         .gap(12.0)
         .child(startup_card)
+        .child(typing_card)
         .child(migration_card)
 }
 
@@ -1525,6 +1579,14 @@ fn settings_poll(state: &mut SettingsWindow, _now: f64, tx: &mut Tx) -> bool {
     let status = state.shared.last_input();
     if state.status != status {
         state.status = status;
+        changed = true;
+    }
+    let (typing_session_characters, typing_total_characters) = state.shared.typing_stats();
+    if state.typing_session_characters != typing_session_characters
+        || state.typing_total_characters != typing_total_characters
+    {
+        state.typing_session_characters = typing_session_characters;
+        state.typing_total_characters = typing_total_characters;
         changed = true;
     }
 

@@ -94,12 +94,16 @@ pub struct Shared {
     pressed: Mutex<HashMap<ControlId, HeldKey>>,
 
     press_sequence: AtomicU64,
+    typing_characters_total: AtomicU64,
+    typing_characters_session: AtomicU64,
+    typing_stats_dirty: AtomicBool,
     started: Instant,
     last_activity_ms: AtomicU64,
 }
 
 impl Shared {
     pub fn new(settings: Settings) -> Arc<Self> {
+        let typing_characters = settings.typing_characters;
         let keyboard_enabled = !settings.ignore_keyboard;
         let pointer_enabled = !settings.ignore_pointer;
         let gamepad_enabled = !settings.ignore_gamepad;
@@ -135,6 +139,9 @@ impl Shared {
             pressed: Mutex::new(HashMap::new()),
 
             press_sequence: AtomicU64::new(0),
+            typing_characters_total: AtomicU64::new(typing_characters),
+            typing_characters_session: AtomicU64::new(0),
+            typing_stats_dirty: AtomicBool::new(false),
             started: Instant::now(),
             last_activity_ms: AtomicU64::new(0),
         })
@@ -167,6 +174,7 @@ impl Shared {
             let gamepad_disabled = !guard.ignore_gamepad;
             update(&mut guard);
             guard.clamp();
+            guard.typing_characters = self.typing_characters_total.load(Ordering::Relaxed);
             (
                 guard.clone(),
                 keyboard_disabled && guard.ignore_keyboard,
@@ -206,11 +214,48 @@ impl Shared {
     }
 
     pub fn replace_settings(&self, settings: Settings) -> Settings {
-        self.update_settings(|current| *current = settings)
+        let settings = self.update_settings(|current| *current = settings);
+        self.typing_characters_total
+            .store(settings.typing_characters, Ordering::Relaxed);
+        settings
     }
 
     pub fn save_settings(&self) -> std::io::Result<()> {
         self.settings().save()
+    }
+
+    pub fn add_typing_characters(&self, count: u64) {
+        if count == 0 {
+            return;
+        }
+        self.typing_characters_total
+            .fetch_add(count, Ordering::Relaxed);
+        self.typing_characters_session
+            .fetch_add(count, Ordering::Relaxed);
+        self.typing_stats_dirty.store(true, Ordering::Release);
+    }
+
+    pub fn typing_stats(&self) -> (u64, u64) {
+        (
+            self.typing_characters_session.load(Ordering::Relaxed),
+            self.typing_characters_total.load(Ordering::Relaxed),
+        )
+    }
+
+    pub fn persist_typing_stats(&self) {
+        if !self.typing_stats_dirty.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let total = self.typing_characters_total.load(Ordering::Relaxed);
+        let settings = {
+            let mut guard = lock(&self.settings);
+            guard.typing_characters = total;
+            guard.clone()
+        };
+        if let Err(error) = settings.save() {
+            self.typing_stats_dirty.store(true, Ordering::Release);
+            eprintln!("保存打字统计失败: {error}");
+        }
     }
 
     pub fn input_allowed(&self, kind: InputKind) -> bool {
@@ -540,6 +585,7 @@ impl Shared {
     }
 
     pub fn quit_app(&self) {
+        self.persist_typing_stats();
         self.quit_requested.store(true, Ordering::Release);
         if let Some(window) = self.settings_window() {
             window.close();
@@ -572,6 +618,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_stats_accumulate_and_are_preserved_in_settings_snapshots() {
+        let shared = Shared::new(Settings::default());
+        shared.add_typing_characters(2);
+        shared.add_typing_characters(3);
+        assert_eq!(shared.typing_stats(), (5, 5));
+        shared.update_settings(|settings| settings.ignore_pointer = true);
+        assert_eq!(shared.settings().typing_characters, 5);
+    }
 
     #[test]
     fn input_changes_wake_the_pet_but_unchanged_sticks_do_not() {
