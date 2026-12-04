@@ -90,7 +90,7 @@ mod platform {
 
     fn menu(shared: &Shared) -> Vec<TrayItem> {
         let settings = shared.settings();
-        vec![
+        let mut items = vec![
             TrayItem::action("settings", "打开设置"),
             TrayItem::action(
                 "pet",
@@ -108,10 +108,13 @@ mod platform {
             TrayItem::Separator,
             TrayItem::check("top", "始终置顶", settings.always_on_top),
             TrayItem::check("mirror", "水平镜像", settings.mirror),
-            TrayItem::check("autostart", "开机自启", settings.autostart),
-            TrayItem::Separator,
-            TrayItem::action("quit", "退出 BongoCat"),
-        ]
+        ];
+        if !crate::config::portable_mode() {
+            items.push(TrayItem::check("autostart", "开机自启", settings.autostart));
+        }
+        items.push(TrayItem::Separator);
+        items.push(TrayItem::action("quit", "退出 BongoCat"));
+        items
     }
 
     fn refresh_menu(slot: &Weak<Mutex<Option<Arc<Tray>>>>, shared: &Shared) {
@@ -152,6 +155,13 @@ mod platform {
     }
 
     fn toggle_autostart(shared: &Shared) {
+        if crate::config::portable_mode() {
+            shared.update_settings(|settings| settings.autostart = false);
+            if let Err(error) = shared.save_settings() {
+                eprintln!("保存便携模式开机自启动状态失败: {error}");
+            }
+            return;
+        }
         let enabled = !shared.settings().autostart;
         match autostart::set_enabled(enabled) {
             Ok(()) => {

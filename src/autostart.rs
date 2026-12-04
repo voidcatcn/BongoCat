@@ -8,6 +8,9 @@ use crate::shared::Shared;
 const APP_NAME: &str = "BongoCat";
 
 pub fn is_enabled() -> Result<bool> {
+    if crate::config::portable_mode() {
+        return Ok(false);
+    }
     if !launcher()?.is_enabled().context("读取开机自启动状态失败")? {
         return Ok(false);
     }
@@ -18,6 +21,7 @@ pub fn is_enabled() -> Result<bool> {
     Ok(matches_current_app)
 }
 pub fn set_enabled(enabled: bool) -> Result<()> {
+    validate_request(enabled, crate::config::portable_mode())?;
     let launcher = launcher()?;
     if enabled {
         launcher.enable().context("启用开机自启动失败")
@@ -27,6 +31,18 @@ pub fn set_enabled(enabled: bool) -> Result<()> {
 }
 
 pub fn sync_shared(shared: &Shared) {
+    if crate::config::portable_mode() {
+        if shared.settings().autostart {
+            shared.update_settings(|settings| settings.autostart = false);
+            if let Err(error) = shared.save_settings() {
+                eprintln!("保存便携模式开机自启动状态失败: {error}");
+            }
+        }
+        if let Err(error) = set_enabled(false) {
+            eprintln!("清理便携模式开机自启动失败: {error:#}");
+        }
+        return;
+    }
     let Ok(enabled) = is_enabled() else {
         return;
     };
@@ -37,6 +53,13 @@ pub fn sync_shared(shared: &Shared) {
     if let Err(error) = shared.save_settings() {
         eprintln!("保存开机自启动状态失败: {error}");
     }
+}
+
+fn validate_request(enabled: bool, portable: bool) -> Result<()> {
+    if enabled && portable {
+        anyhow::bail!("便携模式不支持开机自启动");
+    }
+    Ok(())
 }
 
 fn launcher() -> Result<AutoLaunch> {
@@ -75,4 +98,16 @@ fn launcher_for(path: &Path, name: &str) -> Result<AutoLaunch> {
     #[cfg(target_os = "windows")]
     builder.set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser);
     builder.build().context("初始化开机自启动失败")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_mode_rejects_enabling_autostart() {
+        assert!(validate_request(true, true).is_err());
+        assert!(validate_request(false, true).is_ok());
+        assert!(validate_request(true, false).is_ok());
+    }
 }

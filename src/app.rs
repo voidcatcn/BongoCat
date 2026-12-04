@@ -1395,18 +1395,26 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
         );
     }
 
+    let autostart_available = !crate::config::portable_mode();
     let startup_card = card(theme)
         .key("startup-card")
         .child(section_title("启动与更新", theme))
-        .child(toggle_row(
-            "autostart",
-            "开机自动启动",
-            "使用当前程序路径注册登录启动项",
-            state.settings.autostart,
-            ToggleField::Autostart,
-            theme,
-            accent,
-        ))
+        .child(
+            toggle_row(
+                "autostart",
+                "开机自动启动",
+                if autostart_available {
+                    "使用当前程序路径注册登录启动项"
+                } else {
+                    "便携模式不支持开机自启动"
+                },
+                state.settings.autostart,
+                ToggleField::Autostart,
+                theme,
+                accent,
+            )
+            .disabled(!autostart_available),
+        )
         .child(toggle_row(
             "auto-check-updates",
             "自动检查更新",
@@ -2028,6 +2036,12 @@ fn toggle_field(state: &mut SettingsWindowState, field: ToggleField) {
             persist(state);
         }
         ToggleField::Autostart => {
+            if crate::config::portable_mode() {
+                state.settings.autostart = false;
+                sync_settings(state);
+                persist(state);
+                return;
+            }
             let enabled = !state.settings.autostart;
             match autostart::set_enabled(enabled) {
                 Ok(()) => {
