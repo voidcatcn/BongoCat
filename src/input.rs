@@ -157,16 +157,22 @@ const PAD_BUTTONS: [(PadButton, KeyBinding); 16] = [
 
 pub fn spawn(shared: Arc<Shared>) {
     let keyboard_and_mouse = Arc::clone(&shared);
-    let _ = thread::Builder::new()
+    if let Err(error) = thread::Builder::new()
         .name("bongo-global-input".to_owned())
-        .spawn(move || listen_keyboard_and_mouse(keyboard_and_mouse));
+        .spawn(move || listen_keyboard_and_mouse(keyboard_and_mouse))
+    {
+        eprintln!("启动全局键鼠监听失败: {error}");
+    }
 
     crate::typing_stats::spawn(Arc::clone(&shared));
 
     let gamepad = Arc::clone(&shared);
-    let _ = thread::Builder::new()
+    if let Err(error) = thread::Builder::new()
         .name("bongo-gamepad".to_owned())
-        .spawn(move || poll_gamepad(gamepad));
+        .spawn(move || poll_gamepad(gamepad))
+    {
+        eprintln!("启动手柄监听失败: {error}");
+    }
 }
 
 fn listen_keyboard_and_mouse(shared: Arc<Shared>) {

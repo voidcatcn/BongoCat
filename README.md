@@ -140,6 +140,14 @@ resources/right-keys/*.png
 
 旧版游戏手柄图层名 `LeftTrigger` / `LeftTrigger2` 与新版 `LeftShoulder` / `LeftTrigger` 都能识别。
 
+## 稳定性
+
+- Release CI 固定 Rust 1.98.1，并强制通过格式检查、Clippy 和全量测试后才允许构建发布。
+- 崩溃会在设置目录写入 `crash.log`，超过 1 MiB 后轮换为 `crash.previous.log`。
+- 损坏的 `settings.json` 会先备份为 `settings.json.invalid-<timestamp>`，再使用默认设置启动，避免静默覆盖。
+- Windows UI Automation 设置 1 秒连接超时和 3 秒事务超时，外部应用卡死时不会无限阻塞打字统计线程。
+- 输入、游戏手柄、统计和渲染线程启动失败会输出诊断错误，避免静默失效。
+
 ## 性能优化
 
 - 网格按部件整行并行，避免为每个小三角形单独唤醒 Rayon 线程。
@@ -172,6 +180,7 @@ resources/right-keys/*.png
 - `src/icon.rs`：从 Inox2D 挥手姿态生成 PNG / ICO 图标。
 - `src/autostart.rs`：通过 `auto-launch` 管理登录启动。
 - `src/typing_stats.rs`：全局字符统计、Windows IME 组合串提交检测和统计持久化。
+- `src/stability.rs`：崩溃日志和 panic hook。
 - `src/importer.rs`：自定义模型导入、Live2D → Inox2D 转换和按键图层复制。
 - `src/legacy_migration.rs`：上一代设置、会话与当前模型迁移。
 - `src/model.rs`：加载嵌入或自定义 Inox2D `.inp` 模型。

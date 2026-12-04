@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -97,10 +97,23 @@ impl Default for Settings {
 impl Settings {
     pub fn load() -> Self {
         let path = config_path();
-        let mut settings = fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Self>(&text).ok())
-            .unwrap_or_default();
+        let mut settings = match fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str::<Self>(&text) {
+                Ok(settings) => settings,
+                Err(error) => {
+                    eprintln!("读取设置失败，已使用默认设置: {error}");
+                    if let Some(backup) = backup_invalid_settings(&path) {
+                        eprintln!("损坏的设置已备份到 {}", backup.display());
+                    }
+                    Self::default()
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(error) => {
+                eprintln!("读取设置文件失败，已使用默认设置: {error}");
+                Self::default()
+            }
+        };
         settings.clamp();
         settings
     }
@@ -137,6 +150,14 @@ impl Settings {
             self.model_choice = ModelChoice::Auto;
         }
     }
+}
+
+fn backup_invalid_settings(path: &Path) -> Option<PathBuf> {
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
+    let backup = path.with_extension(format!("json.invalid-{timestamp}"));
+    fs::rename(path, &backup).ok().map(|()| backup)
 }
 
 pub fn config_path() -> PathBuf {
@@ -203,6 +224,25 @@ mod tests {
             portable_root_from_executable(&executable),
             Some(root.clone())
         );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn invalid_settings_are_backed_up_before_defaults_are_used() {
+        let root = std::env::temp_dir().join(format!(
+            "bongo-cat-invalid-settings-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.json");
+        std::fs::write(&path, b"{not json").unwrap();
+        let backup = backup_invalid_settings(&path).expect("backup path");
+        assert!(!path.exists());
+        assert!(backup.exists());
         std::fs::remove_dir_all(root).ok();
     }
 

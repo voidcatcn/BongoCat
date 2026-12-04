@@ -15,6 +15,7 @@ mod platform_memory;
 mod render;
 mod rig;
 mod shared;
+mod stability;
 mod tray;
 mod typing_stats;
 mod update;
@@ -24,6 +25,7 @@ use config::Settings;
 use shared::Shared;
 
 fn main() {
+    stability::install_panic_hook();
     configure_render_threads();
 
     if let Some(output) = icon_output_argument() {
@@ -80,10 +82,13 @@ fn configure_render_threads() {
             .map(|threads| threads.get().min(2))
             .unwrap_or(1)
     });
-    let _ = rayon::ThreadPoolBuilder::new()
+    if let Err(error) = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .thread_name(|index| format!("bongo-render-{index}"))
-        .build_global();
+        .build_global()
+    {
+        eprintln!("初始化渲染线程池失败: {error}");
+    }
 }
 fn icon_output_argument() -> Option<std::path::PathBuf> {
     let mut args = std::env::args_os();

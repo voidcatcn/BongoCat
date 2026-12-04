@@ -20,7 +20,7 @@ pub fn spawn(shared: Arc<Shared>) {
 }
 
 fn spawn_saver(shared: Arc<Shared>) {
-    let _ = thread::Builder::new()
+    if let Err(error) = thread::Builder::new()
         .name("bongo-typing-stats-save".to_owned())
         .spawn(move || {
             while !shared.quit_requested() {
@@ -28,7 +28,10 @@ fn spawn_saver(shared: Arc<Shared>) {
                 shared.persist_typing_stats();
             }
             shared.persist_typing_stats();
-        });
+        })
+    {
+        eprintln!("启动打字统计保存线程失败: {error}");
+    }
 }
 
 pub fn count_key_press(key: Key, shortcut_modifier: bool) -> u64 {
@@ -145,7 +148,7 @@ fn count_composition_text(text: &str) -> u64 {
 
 #[cfg(target_os = "windows")]
 fn spawn_ime_counter(shared: Arc<Shared>) {
-    let _ = thread::Builder::new()
+    if let Err(error) = thread::Builder::new()
         .name("bongo-ime-typing-stats".to_owned())
         .spawn(move || {
             let mut tracker = CjkTypingTracker::default();
@@ -158,7 +161,10 @@ fn spawn_ime_counter(shared: Arc<Shared>) {
                 thread::sleep(IME_POLL_INTERVAL);
             }
             shared.persist_typing_stats();
-        });
+        })
+    {
+        eprintln!("启动 IME 打字统计线程失败: {error}");
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -291,12 +297,14 @@ fn create_uia_automation() -> Option<windows::Win32::UI::Accessibility::IUIAutom
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
     };
-    use windows::Win32::UI::Accessibility::{CUIAutomation, CUIAutomation8, IUIAutomation};
-    use windows::core::IUnknown;
+    use windows::Win32::UI::Accessibility::{
+        CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2,
+    };
+    use windows::core::{IUnknown, Interface};
 
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        CoCreateInstance::<Option<&IUnknown>, IUIAutomation>(
+        let automation = CoCreateInstance::<Option<&IUnknown>, IUIAutomation>(
             &CUIAutomation8,
             None,
             CLSCTX_INPROC_SERVER,
@@ -308,7 +316,12 @@ fn create_uia_automation() -> Option<windows::Win32::UI::Accessibility::IUIAutom
                 CLSCTX_INPROC_SERVER,
             )
         })
-        .ok()
+        .ok()?;
+        if let Ok(automation2) = automation.cast::<IUIAutomation2>() {
+            let _ = automation2.SetConnectionTimeout(1_000);
+            let _ = automation2.SetTransactionTimeout(3_000);
+        }
+        Some(automation)
     }
 }
 
