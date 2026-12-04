@@ -44,6 +44,7 @@ wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d
 winit = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility"] }
 windows-registry = "0.101"
 
 [target.'cfg(unix)'.dependencies]

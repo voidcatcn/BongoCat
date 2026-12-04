@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rdev::Key;
 
@@ -11,6 +11,7 @@ use crate::shared::Shared;
 const STATS_SAVE_INTERVAL: Duration = Duration::from_secs(5);
 const IME_POLL_INTERVAL: Duration = Duration::from_millis(40);
 const IME_ACTIVE_WINDOW_SECONDS: f32 = 3.0;
+const UIA_TEXT_SETTLE: Duration = Duration::from_millis(180);
 
 pub fn spawn(shared: Arc<Shared>) {
     spawn_saver(Arc::clone(&shared));
@@ -31,7 +32,7 @@ fn spawn_saver(shared: Arc<Shared>) {
 }
 
 pub fn count_key_press(key: Key, shortcut_modifier: bool) -> u64 {
-    if shortcut_modifier || is_cjk_ime_active() {
+    if shortcut_modifier || is_cjk_layout_active() {
         return 0;
     }
     u64::from(is_character_key(key))
@@ -111,6 +112,29 @@ fn count_committed_text(text: &str) -> u64 {
         .count() as u64
 }
 
+fn count_inserted_text(previous: &str, current: &str) -> u64 {
+    if previous == current {
+        return 0;
+    }
+    let previous = previous.chars().collect::<Vec<_>>();
+    let current = current.chars().collect::<Vec<_>>();
+    let mut prefix = 0;
+    while prefix < previous.len() && prefix < current.len() && previous[prefix] == current[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < previous.len().saturating_sub(prefix)
+        && suffix < current.len().saturating_sub(prefix)
+        && previous[previous.len() - 1 - suffix] == current[current.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    current[prefix..current.len() - suffix]
+        .iter()
+        .filter(|character| !character.is_whitespace() && !character.is_control())
+        .count() as u64
+}
+
 fn count_composition_text(text: &str) -> u64 {
     if !text.is_ascii() {
         count_committed_text(text)
@@ -124,7 +148,7 @@ fn spawn_ime_counter(shared: Arc<Shared>) {
     let _ = thread::Builder::new()
         .name("bongo-ime-typing-stats".to_owned())
         .spawn(move || {
-            let mut tracker = ImeTracker::default();
+            let mut tracker = CjkTypingTracker::default();
             while !shared.quit_requested() {
                 if shared.idle_seconds() <= IME_ACTIVE_WINDOW_SECONDS {
                     shared.add_typing_characters(tracker.poll());
@@ -135,6 +159,157 @@ fn spawn_ime_counter(shared: Arc<Shared>) {
             }
             shared.persist_typing_stats();
         });
+}
+
+#[cfg(target_os = "windows")]
+#[derive(Default)]
+struct CjkTypingTracker {
+    text: UiaTextTracker,
+    ime: ImeTracker,
+}
+
+#[cfg(target_os = "windows")]
+impl CjkTypingTracker {
+    fn reset(&mut self) {
+        self.text.reset();
+        self.ime.reset();
+    }
+
+    fn poll(&mut self) -> u64 {
+        let window = windows_ffi::foreground_window();
+        if window == 0 || !windows_ffi::is_cjk_layout(window) {
+            self.reset();
+            return 0;
+        }
+        if let Some(count) = self.text.poll() {
+            self.ime.reset();
+            return count;
+        }
+        self.ime.poll()
+    }
+}
+
+#[cfg(target_os = "windows")]
+struct UiaTextTracker {
+    automation: Option<windows::Win32::UI::Accessibility::IUIAutomation>,
+    element: Option<windows::Win32::UI::Accessibility::IUIAutomationElement>,
+    committed_text: String,
+    observed_text: String,
+    observed_since: Instant,
+}
+
+#[cfg(target_os = "windows")]
+impl Default for UiaTextTracker {
+    fn default() -> Self {
+        Self {
+            automation: create_uia_automation(),
+            element: None,
+            committed_text: String::new(),
+            observed_text: String::new(),
+            observed_since: Instant::now(),
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl UiaTextTracker {
+    fn reset(&mut self) {
+        self.element = None;
+        self.committed_text.clear();
+        self.observed_text.clear();
+        self.observed_since = Instant::now();
+    }
+
+    fn poll(&mut self) -> Option<u64> {
+        use windows::Win32::UI::Accessibility::{
+            IUIAutomationTextEditPattern, IUIAutomationTextPattern, IUIAutomationValuePattern,
+            UIA_TextEditPatternId, UIA_TextPatternId, UIA_ValuePatternId,
+        };
+
+        let automation = self.automation.as_ref()?;
+        let element = unsafe { automation.GetFocusedElement().ok()? };
+        if unsafe { element.CurrentIsPassword().ok()?.as_bool() } {
+            return Some(0);
+        }
+        let active_composition = unsafe {
+            element
+                .GetCurrentPatternAs::<IUIAutomationTextEditPattern>(UIA_TextEditPatternId)
+                .ok()
+                .and_then(|pattern| pattern.GetActiveComposition().ok())
+                .and_then(|range| range.GetText(-1).ok())
+                .is_some_and(|text| !text.is_empty())
+        };
+        if active_composition {
+            return Some(0);
+        }
+        let text = unsafe {
+            element
+                .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                .ok()
+                .and_then(|pattern| pattern.DocumentRange().ok())
+                .and_then(|range| range.GetText(65_536).ok())
+                .map(|text| text.to_string())
+                .or_else(|| {
+                    element
+                        .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                        .ok()
+                        .and_then(|pattern| pattern.CurrentValue().ok())
+                        .map(|text| text.to_string())
+                })
+        }?;
+        let now = Instant::now();
+        let same_element = self.element.as_ref().is_some_and(|previous| unsafe {
+            automation
+                .CompareElements(previous, &element)
+                .ok()
+                .is_some_and(|equal| equal.as_bool())
+        });
+        if !same_element {
+            self.element = Some(element);
+            self.committed_text.clone_from(&text);
+            self.observed_text = text;
+            self.observed_since = now;
+            return Some(0);
+        }
+        if text != self.observed_text {
+            self.observed_text = text;
+            self.observed_since = now;
+            return Some(0);
+        }
+        if now.duration_since(self.observed_since) < UIA_TEXT_SETTLE {
+            return Some(0);
+        }
+        let count = count_inserted_text(&self.committed_text, &self.observed_text);
+        self.committed_text.clone_from(&self.observed_text);
+        self.observed_since = now;
+        Some(count)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn create_uia_automation() -> Option<windows::Win32::UI::Accessibility::IUIAutomation> {
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+    };
+    use windows::Win32::UI::Accessibility::{CUIAutomation, CUIAutomation8, IUIAutomation};
+    use windows::core::IUnknown;
+
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        CoCreateInstance::<Option<&IUnknown>, IUIAutomation>(
+            &CUIAutomation8,
+            None,
+            CLSCTX_INPROC_SERVER,
+        )
+        .or_else(|_| {
+            CoCreateInstance::<Option<&IUnknown>, IUIAutomation>(
+                &CUIAutomation,
+                None,
+                CLSCTX_INPROC_SERVER,
+            )
+        })
+        .ok()
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -163,7 +338,7 @@ impl ImeTracker {
             self.reset();
             self.window = window;
         }
-        if !windows_ffi::is_cjk_ime_active(window) {
+        if !windows_ffi::is_cjk_layout(window) {
             self.composition.clear();
             self.result.clear();
             return 0;
@@ -196,13 +371,13 @@ impl ImeTracker {
 }
 
 #[cfg(target_os = "windows")]
-fn is_cjk_ime_active() -> bool {
+fn is_cjk_layout_active() -> bool {
     let window = windows_ffi::foreground_window();
-    window != 0 && windows_ffi::is_cjk_ime_active(window)
+    window != 0 && windows_ffi::is_cjk_layout(window)
 }
 
 #[cfg(not(target_os = "windows"))]
-fn is_cjk_ime_active() -> bool {
+fn is_cjk_layout_active() -> bool {
     false
 }
 
@@ -239,7 +414,7 @@ mod windows_ffi {
         unsafe { GetForegroundWindow() }
     }
 
-    pub fn is_cjk_ime_active(window: isize) -> bool {
+    pub fn is_cjk_layout(window: isize) -> bool {
         // SAFETY: window is an HWND returned by GetForegroundWindow.
         let thread_id = unsafe { GetWindowThreadProcessId(window, ptr::null_mut()) };
         if thread_id == 0 {
@@ -251,12 +426,7 @@ mod windows_ffi {
         matches!(
             language,
             0x0404 | 0x0804 | 0x0c04 | 0x1004 | 0x0411 | 0x0412
-        ) && ime_context(window).is_some_and(|context| {
-            // SAFETY: context is an HIMC returned by ImmGetContext.
-            let open = unsafe { ImmGetOpenStatus(context) } != 0;
-            release_ime_context(window, context);
-            open
-        })
+        )
     }
 
     pub fn ime_context(window: isize) -> Option<isize> {
@@ -311,6 +481,14 @@ mod tests {
         assert_eq!(count_committed_text("你好，BongoCat!"), 12);
         assert_eq!(count_committed_text("hello world"), 10);
         assert_eq!(count_committed_text("\n\t"), 0);
+    }
+
+    #[test]
+    fn text_insertion_diff_counts_only_new_unicode_characters() {
+        assert_eq!(count_inserted_text("hello", "hello你"), 1);
+        assert_eq!(count_inserted_text("hello", "hello你好"), 2);
+        assert_eq!(count_inserted_text("hello你好", "hello你"), 0);
+        assert_eq!(count_inserted_text("abc", "a你好c"), 2);
     }
 
     #[test]

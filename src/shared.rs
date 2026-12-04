@@ -221,7 +221,7 @@ impl Shared {
     }
 
     pub fn save_settings(&self) -> std::io::Result<()> {
-        self.settings().save()
+        lock(&self.settings).save()
     }
 
     pub fn add_typing_characters(&self, count: u64) {
@@ -247,11 +247,8 @@ impl Shared {
             return;
         }
         let total = self.typing_characters_total.load(Ordering::Relaxed);
-        let settings = {
-            let mut guard = lock(&self.settings);
-            guard.typing_characters = total;
-            guard.clone()
-        };
+        let mut settings = lock(&self.settings);
+        settings.typing_characters = total;
         if let Err(error) = settings.save() {
             self.typing_stats_dirty.store(true, Ordering::Release);
             eprintln!("保存打字统计失败: {error}");
