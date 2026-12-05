@@ -1,79 +1,81 @@
 # BongoCat for Rust
 
-使用 **Rust + Inox2D + Rune** 实现的 Windows 桌面猫咪。透明桌宠和设置页由 Rune 原生窗口绘制，猫咪模型由 Inox2D 运行时驱动。
+[中文文档](README.zh-CN.md) | English
 
-![BongoCat 预览](docs/preview.png)
+A Windows desktop cat built with **Rust + Inox2D + Rune**. The transparent desktop pet and settings window are rendered by Rune's native window layer, while the cat model is driven by the Inox2D runtime.
 
-## 当前功能
+![BongoCat preview](docs/preview.png)
 
-- 复刻上一代 BongoCat 的 standard / keyboard / gamepad 三套模型与背景。
-- 猫身按真实桌沿遮挡，鼠标上的爪子和桌面设备保持正确前后层级。
-- 全局监听键盘、鼠标和手柄，并自动切换对应场景。
-- 按住键盘或手柄按键时显示上一代 `left-keys` / `right-keys` 爪子图层。
-- 默认每只手显示最近按键，也可切换为按按下顺序叠加显示全部按键。
-- 可手动锁定自动、标准、键盘、手柄或自定义模型。
-- 键盘、鼠标、手柄可独立启停，忽略某类设备时会立即清理其按住状态。
-- 猫咪大小可在 25%–300% 之间调整，渲染帧率可限制在 10–144 FPS。
-- 渲染精度可在 50%–200% 之间调整；小尺寸模型默认超采样，减少锯齿。
-- 支持透明、无边框、始终置顶和鼠标穿透。
-- 鼠标进入猫咪区域后，可按延迟平滑淡出；离开后恢复。
-- 支持无操作自动隐藏，键鼠或手柄活动会立即唤醒猫咪。
-- 开启“移动模式”后可自由拖动猫咪，拖拽跟随全局物理鼠标位置，位置自动保存。
-- 猫咪视线按所在显示器全屏映射，不再局限于猫咪窗口内部。
-- 支持水平 / 垂直翻转、鼠标 X/Y 轴反向、整体不透明度和渐隐时长。
-- 支持手柄摇杆死区，并驱动按键、扳机、摇杆和高亮。
-- 设置页显示本次运行与累计输入字符数，支持统计开关和一键清零，并在顶部显示应用版本；只保存数量，不保存输入内容。Windows 优先用 UI Automation 对比焦点文本，覆盖 TSF/UWP/浏览器中的中文 IME，并以传统 IMM 组合串作为回退。
-- CPU 光栅化使用多核并行、透明图层边界裁剪和空闲帧跳过。
-- 只保留当前模型、背景和按键图层的渲染资源，切换场景时释放旧资源。
-- 设置页采用外观、交互、输入、系统四个分区，只构建当前页面；自动跟随系统浅色 / 深色主题。
-- 支持系统托盘菜单和开机自启动；登录启动时只显示猫咪，设置页保持隐藏。
-- 支持从上一代 BongoCat 自动或手动迁移设置、位置、翻转状态和当前模型。
-- 启动时自动检查更新；中国系统区域使用 `gh.meali.top` 镜像，失败自动回退 GitHub 直连。
-- 应用、窗口与托盘图标由现有 Inox2D 模型渲染为挥手姿态，不使用手绘图标。
-- 支持导入自定义 `.inp`，以及上一代 Live2D `.moc3` / `.model3.json` 模型包。
-- 导入上一代模型时，会一并复制 `resources/left-keys`、`resources/right-keys` 按键图层。
+## Features
 
-设置页布局保持简洁，颜色自动跟随系统浅色 / 深色主题：
+- Recreates the legacy BongoCat standard, keyboard, and gamepad scenes, including their backgrounds.
+- The cat body is occluded by the real desktop edge, keeping the cursor paw and desktop devices in the correct stacking order.
+- Listens globally for keyboard, mouse, and gamepad input and switches to the matching scene automatically.
+- Shows the legacy `left-keys` / `right-keys` paw layers while keyboard or gamepad buttons are held.
+- Displays the most recent key on each hand by default, with an optional mode that stacks every pressed key in press order.
+- Supports manually locking the scene to Auto, Standard, Keyboard, Gamepad, or a custom model.
+- Keyboard, mouse, and gamepad input can be enabled or disabled independently; disabling an input source immediately clears its held-key state.
+- Adjustable cat size from 25% to 300% and a render frame-rate limit from 10 to 144 FPS.
+- Adjustable render quality from 50% to 200%; small models use supersampling by default to reduce aliasing.
+- Transparent, borderless, always-on-top window with optional mouse click-through.
+- Hover fade with a configurable delay and smooth transition, restoring opacity after the pointer leaves the cat.
+- Auto-hide after inactivity; keyboard, mouse, or gamepad activity wakes the cat immediately.
+- Movement Mode allows free dragging. The cat follows the global physical mouse position while dragging, and its position is saved automatically.
+- Gaze direction is mapped across the entire display instead of being limited to the cat window.
+- Horizontal and vertical flipping, X/Y mouse-axis inversion, overall opacity, and fade duration controls.
+- Gamepad stick dead zone support, driving button, trigger, stick, and highlight animations.
+- The settings page shows current-session and cumulative input character counts, provides a statistics toggle and one-click reset, and displays the app version at the top. Only counts are stored, never input content. On Windows, UI Automation compares focused text and covers Chinese IME in TSF, UWP, and browser apps, with traditional IMM composition text as a fallback.
+- CPU rasterization uses multicore parallelism, transparent-layer bounds clipping, and idle-frame skipping.
+- Only the active model, background, and key-layer render resources are retained; old resources are released when switching scenes.
+- The settings page is organized into Appearance, Interaction, Input, and System sections, builds only the active section, and follows the system light/dark theme automatically.
+- System tray menu and launch-at-login support; login launches show only the cat and keep the settings window hidden.
+- Automatic or manual migration of settings, position, flip state, and the active model from the previous BongoCat version.
+- Update checks on startup; systems in China use the `gh.meali.top` mirror first and fall back to GitHub directly on failure.
+- App, window, and tray icons are rendered from the existing Inox2D model in a waving pose rather than hand-drawn artwork.
+- Imports custom `.inp` models as well as legacy Live2D `.moc3` / `.model3.json` model packages.
+- Importing a legacy model also copies its `resources/left-keys` and `resources/right-keys` key layers.
 
-![设置界面](docs/settings-light.png)
+The settings layout stays minimal and follows the system light/dark theme automatically:
 
-## 运行
+![Settings window](docs/settings-light.png)
+
+## Run
 
 ```powershell
 cargo run --bin bongo-cat --release
 ```
 
-首次构建会拉取并编译 Rune 的固定 Git revision，耗时较长。
+The first build fetches and compiles Rune at a pinned Git revision, so it takes longer than incremental builds.
 
-## 操作
+## Controls
 
-| 操作 | 行为 |
+| Action | Behavior |
 |---|---|
-| 键盘输入 | 自动切换到 keyboard 模式；主体键盘和修饰键由左手反馈，方向键由右手反馈 |
-| 鼠标按键 | 自动切换到 standard 模式，并驱动鼠标按键参数 |
-| 手柄按键 / 摇杆 | 自动切换到 gamepad 模式，驱动按键、摇杆和高亮 |
-| 按住按键 | 在猫咪顶层显示对应按键爪子图层 |
-| `Ctrl + Alt + B` | 显示 / 隐藏设置窗口 |
-| `Ctrl + Alt + K` | 启用 / 忽略键盘响应 |
-| `Ctrl + Alt + M` | 启用 / 忽略鼠标响应 |
-| `Ctrl + Alt + G` | 启用 / 忽略手柄响应 |
-| `Ctrl + Alt + T` | 切换始终置顶 |
-| `Ctrl + Alt + H` | 显示 / 隐藏猫咪 |
-| 托盘菜单 | 设置、猫咪显隐、移动模式、设备响应、置顶、镜像、自启动和退出 |
-| 设置 → 外观与模型 | 模型切换、导入、大小、透明度、镜像与渲染性能 |
-| 设置 → 交互行为 | 移动模式、置顶、鼠标轴向、悬停淡出与待机隐藏 |
-| 设置 → 输入设备 | 键盘 / 鼠标 / 手柄开关、按键叠加和手柄死区 |
-| 设置 → 系统维护 | 自启动、更新、上一代迁移和配置文件位置 |
+| Keyboard input | Switches to Keyboard mode automatically; main keyboard keys and modifiers are reflected by the left hand, while arrow keys are reflected by the right hand |
+| Mouse buttons | Switches to Standard mode automatically and drives the mouse-button parameters |
+| Gamepad buttons / stick | Switches to Gamepad mode automatically and drives buttons, sticks, and highlights |
+| Hold a key | Shows the matching key-paw layer above the cat |
+| `Ctrl + Alt + B` | Show / hide the settings window |
+| `Ctrl + Alt + K` | Enable / ignore keyboard input |
+| `Ctrl + Alt + M` | Enable / ignore mouse input |
+| `Ctrl + Alt + G` | Enable / ignore gamepad input |
+| `Ctrl + Alt + T` | Toggle always-on-top |
+| `Ctrl + Alt + H` | Show / hide the cat |
+| Tray menu | Settings, cat visibility, Movement Mode, device input, always-on-top, mirroring, launch at login, and quit |
+| Settings → Appearance & Model | Model switching, import, size, opacity, mirroring, and render performance |
+| Settings → Interaction | Movement Mode, always-on-top, mouse axes, hover fade, and idle hiding |
+| Settings → Input Devices | Keyboard / mouse / gamepad toggles, key stacking, and gamepad dead zone |
+| Settings → System | Launch at login, updates, legacy migration, and config file location |
 
-普通模式会把设置与位置保存到：
+In normal mode, settings and position are saved to:
 
 ```text
 %APPDATA%\BongoCat\settings.json
 ```
 
-## 便携模式
+## Portable Mode
 
-在 `BongoCat.exe` 同目录创建一个无扩展名的空文件 `portable`，重启程序后：
+Create an extensionless empty file named `portable` next to `BongoCat.exe` and restart the app:
 
 ```text
 BongoCat.exe
@@ -82,17 +84,17 @@ settings.json
 models\
 ```
 
-设置、窗口位置和自定义模型都会保存在程序目录。便携模式会强制关闭开机自启：启动时注销当前程序已有的自启项，设置页和托盘都不再提供启用入口。Anyinstaller 安装版通过 `.aip-install.toml` 收据强制使用 `%APPDATA%\BongoCat`，即使旧安装目录残留 `portable` 文件也不会误入便携模式。删除便携目录中的 `portable` 文件后恢复使用 `%APPDATA%\BongoCat`。程序目录需要具有写入权限。
+Settings, window position, and custom models are then stored in the application directory. Portable Mode forcibly disables launch at login: existing autostart entries for the app are removed at startup, and neither the settings page nor the tray menu exposes an enable option. Anyinstaller installations use the `.aip-install.toml` receipt to force `%APPDATA%\BongoCat`, so a leftover `portable` file in an old installation directory cannot accidentally enable Portable Mode. Delete the `portable` file to return to `%APPDATA%\BongoCat`. The application directory must be writable.
 
 ```powershell
 New-Item -ItemType File -Name portable
 ```
 
-## 从上一代迁移
+## Migrating from the Previous Version
 
-首次启动新版且 `%APPDATA%\BongoCat\settings.json` 尚不存在时，会自动检测并迁移上一代数据。若新版已经运行过，可在 **设置 → 系统 → 从上一代迁移** 手动执行。
+On first launch, if `%APPDATA%\BongoCat\settings.json` does not exist yet, the app automatically detects and migrates data from the previous version. If the new version has already run, use **Settings → System → Migrate from Previous Version**.
 
-上一代数据从以下目录读取：
+Legacy data is read from:
 
 ```text
 %LOCALAPPDATA%\BongoCat\config\settings.json
@@ -100,28 +102,28 @@ New-Item -ItemType File -Name portable
 %LOCALAPPDATA%\BongoCat\models\
 ```
 
-会迁移：
+The migration includes:
 
-- 窗口位置、缩放比例和整体不透明度。
-- 水平 / 垂直翻转、鼠标 X/Y 轴反向和鼠标输入忽略状态。
-- 悬停隐藏、悬停延迟、渐隐时长和始终置顶。
-- 当前 standard / keyboard / gamepad / 自定义模型。
-- 上一代当前自定义模型会转换到新版自定义模型槽位，并复制背景和按键图层。
-- 手动点击迁移时，会按上一代开机自启设置同步当前程序路径。
+- Window position, scale, and overall opacity.
+- Horizontal / vertical flipping, X/Y mouse-axis inversion, and the mouse-input ignored state.
+- Hover hiding, hover delay, fade duration, and always-on-top.
+- The active Standard / Keyboard / Gamepad / custom model.
+- The active legacy custom model is converted into the new custom model slot, including its background and key layers.
+- When migration is triggered manually, the current executable path is synchronized with the legacy launch-at-login setting.
 
-上一代数据只会被读取，不会修改或删除。随机表情、随机动作、随机音频以及其他模型库条目暂未迁移，迁移结果会在设置页显示。
+Legacy data is read-only and is never modified or deleted. Random expressions, random motions, random audio, and other model-library entries are not migrated yet; the result is shown in the settings page.
 
-## 导入自定义模型
+## Importing Custom Models
 
-设置页点击 **导入模型**，支持：
+Click **Import Model** in the settings page. Supported formats:
 
 - Inochi2D `.inp`
 - Live2D `.moc3`
 - Live2D `.model3.json`
 
-`.moc3` / `.model3.json` 会在后台转换为 Inox2D 模型。请在完整模型包中选择 `.moc3` 或 `.model3.json`；纹理、`cdi3.json`、`physics3.json` 等 sidecar 文件需要保留在原目录。
+`.moc3` / `.model3.json` files are converted to Inox2D models in the background. Select the `.moc3` or `.model3.json` file from a complete model package; textures, `cdi3.json`, `physics3.json`, and other sidecar files must remain in their original directory.
 
-导入后的运行文件保存在：
+Imported runtime files are stored at:
 
 ```text
 %APPDATA%\BongoCat\models\custom.inp
@@ -130,7 +132,7 @@ New-Item -ItemType File -Name portable
 %APPDATA%\BongoCat\models\key-images\right\*.png
 ```
 
-上一代目录中的以下资源会被自动读取：
+The following resources are read automatically from the legacy directory:
 
 ```text
 resources/background.png
@@ -138,66 +140,66 @@ resources/left-keys/*.png
 resources/right-keys/*.png
 ```
 
-旧版游戏手柄图层名 `LeftTrigger` / `LeftTrigger2` 与新版 `LeftShoulder` / `LeftTrigger` 都能识别。
+Both the legacy gamepad layer names `LeftTrigger` / `LeftTrigger2` and the current names `LeftShoulder` / `LeftTrigger` are recognized.
 
-## 稳定性
+## Stability
 
-- Release CI 固定 Rust 1.98.1，并强制通过格式检查、Clippy 和全量测试后才允许构建发布。
-- 崩溃会在设置目录写入 `crash.log`，超过 1 MiB 后轮换为 `crash.previous.log`。
-- 损坏的 `settings.json` 会先备份为 `settings.json.invalid-<timestamp>`，再使用默认设置启动，避免静默覆盖。
-- Windows UI Automation 设置 1 秒连接超时和 3 秒事务超时，外部应用卡死时不会无限阻塞打字统计线程。
-- 输入、游戏手柄、统计和渲染线程启动失败会输出诊断错误，避免静默失效。
+- Release CI pins Rust 1.98.1 and requires formatting checks, Clippy, and the full test suite to pass before a release build is allowed.
+- Crashes write `crash.log` to the settings directory and rotate it to `crash.previous.log` after it exceeds 1 MiB.
+- Corrupt `settings.json` files are backed up as `settings.json.invalid-<timestamp>` before the app starts with defaults, preventing silent data loss.
+- Windows UI Automation uses a 1-second connection timeout and a 3-second transaction timeout so an unresponsive external app cannot block the typing-statistics thread indefinitely.
+- Failures to start the input, gamepad, statistics, or render threads emit diagnostic errors instead of failing silently.
 
-## 性能优化
+## Performance
 
-- 网格按部件整行并行，避免为每个小三角形单独唤醒 Rayon 线程。
-- 重心坐标与 UV 沿扫描行增量推进，热循环不再为每个像素重复计算边函数和除法。
-- 原生 612×354 背景与按键图层使用 1:1 快速合成路径，跳过不必要的双线性采样。
-- 按键与背景图层按 Alpha 边界裁剪；全部 71 张按键图的解码缓存由约 61.5 MiB 降到 4.4 MiB。
-- 遮罩只采样 Alpha，并用遮罩网格结构签名跨帧复用快照；整画布遮罩缓冲按模型复用，避免每帧重复申请和释放。
-- 静态部件与遮罩部件按局部边界缓存为 8 位预乘图像；切换模型或窗口尺寸时立即释放。
-- 缓存预算连续计算，不设固定挡位：先从可用内存扣除 `max(512 MiB, 总内存/8)` 的系统保留量，再按剩余空间比例分配，并用帧耗时 EWMA 最高增加 50% 缓存，硬限制为 2–18 MiB。
-- 缓存总量按约 2:1 连续拆分为部件与遮罩预算；内存压力增大时立即缩减，暂不紧张且缓存达到 4 MiB 时才启用静态背景层。
-- 小画布默认使用 2 个渲染线程，降低并行调度和内存带宽开销；可用 `BONGO_RENDER_THREADS=1..8` 手动覆盖。
-- 仅鼠标位置变化时最高 30 FPS；默认帧率 30 FPS，仍可在设置中自由调整到 10–144 FPS。
-- 启动和切换模型时只解码当前需要的模型、背景和按键图层，空闲内存不再保留三套场景。
-- 设置页只构建当前分区；设置窗口隐藏时轮询降到 1 秒，手柄被关闭时轮询降到 250 ms。
-- 同时关闭鼠标输入和悬停淡出后，不再追踪全局鼠标移动。
-- 只在输入、弹簧动画、眨眼、悬停渐隐或窗口/设置发生变化时重新渲染；空闲时保留上一帧，并以较低频率检查延迟事件。
-- Release 构建启用 Fat LTO、单代码生成单元、`panic = abort` 和符号剥离；模型与窗口尺寸保持不变。
-- 本机 Release 基准：默认 2 线程下 612×354 场景约 5.6–11.4 ms/帧，随系统负载变化，仍低于 30 FPS 的 33 ms 帧预算。
-- 本机交错实测：10 Hz 打字的整进程 CPU 约从 0.70–0.85 个核心降到 0.54–0.64 个核心。
-- 本机空闲资源充足时缓存预算约 15 MiB、工作集约 144 MiB；可用内存紧张时会连续收缩到最低 2 MiB，不会继续占用空闲内存。
-- Windows 可执行文件由约 29.96 MiB 降到 22.59 MiB（减少约 24.6%）。
-- 可运行 `cargo test --release --bin bongo-cat benchmark_render_frames -- --ignored --nocapture` 复测。
+- Meshes are parallelized by whole rows per part, avoiding a separate Rayon wake-up for every small triangle.
+- Barycentric coordinates and UVs advance incrementally along scanlines, removing repeated edge-function and division work from the hot loop.
+- Native 612×354 backgrounds and key layers use a 1:1 fast compositing path that skips unnecessary bilinear sampling.
+- Key and background layers are clipped to their alpha bounds; decoded cache for all 71 key images dropped from about 61.5 MiB to 4.4 MiB.
+- Masks sample only alpha, reuse snapshots across frames using a mask-mesh structural signature, and reuse the full-canvas mask buffer per model instead of allocating and freeing it every frame.
+- Static parts and mask parts are cached as 8-bit premultiplied images by local bounds and released immediately when the model or window size changes.
+- The cache budget is calculated continuously with no fixed presets: reserve `max(512 MiB, total RAM / 8)` first, distribute the remainder proportionally, and allow up to a 50% increase based on frame-time EWMA, with a hard limit of 2–18 MiB.
+- The total cache is split continuously between parts and masks at roughly 2:1; it shrinks immediately under memory pressure and enables the static background layer only when the cache reaches 4 MiB without pressure.
+- Small canvases use two render threads by default to reduce scheduling and memory-bandwidth overhead; override with `BONGO_RENDER_THREADS=1..8`.
+- When only the mouse position changes, rendering is capped at 30 FPS. The default frame rate is 30 FPS and remains configurable from 10 to 144 FPS.
+- Startup and model switching decode only the active model, background, and key layers; idle memory no longer retains all three scenes.
+- The settings page builds only the active section; polling drops to once per second while the settings window is hidden and to 250 ms when the gamepad is disabled.
+- Global mouse movement is not tracked when both mouse input and hover fade are disabled.
+- Frames are rendered only for input, spring animation, blinking, hover fade, or window/settings changes; while idle, the previous frame is retained and delayed events are checked at a lower frequency.
+- Release builds enable Fat LTO, a single code-generation unit, `panic = abort`, and symbol stripping without changing model or window dimensions.
+- Local release benchmark: the default two-thread 612×354 scene takes about 5.6–11.4 ms per frame depending on system load, still below the 33 ms budget for 30 FPS.
+- Local interleaved measurement: whole-process CPU usage for 10 Hz typing dropped from about 0.70–0.85 cores to 0.54–0.64 cores.
+- With abundant idle resources, the local cache budget is about 15 MiB and the working set is about 144 MiB; under memory pressure the cache shrinks continuously to a 2 MiB minimum instead of retaining idle memory.
+- The Windows executable shrank from about 29.96 MiB to 22.59 MiB, a reduction of about 24.6%.
+- Re-run the benchmark with `cargo test --release --bin bongo-cat benchmark_render_frames -- --ignored --nocapture`.
 
-## 实现说明
+## Implementation Notes
 
-- `src/app.rs`：Rune 多窗口、设置页、拖动、淡出、待机隐藏、镜像和模型导入状态。
-- `src/input.rs`：`rdev` 全局键鼠监听、`gilrs` 手柄轮询、设备开关、快捷键和死区。
-- `src/shared.rs`：跨线程设置、按住按键集合、活动时间、窗口显隐与退出请求。
-- `src/tray.rs`：Rune 系统托盘菜单和渲染图标。
-- `src/icon.rs`：从 Inox2D 挥手姿态生成 PNG / ICO 图标。
-- `src/autostart.rs`：通过 `auto-launch` 管理登录启动。
-- `src/typing_stats.rs`：全局字符统计、Windows IME 组合串提交检测和统计持久化。
-- `src/stability.rs`：崩溃日志和 panic hook。
-- `src/importer.rs`：自定义模型导入、Live2D → Inox2D 转换和按键图层复制。
-- `src/legacy_migration.rs`：上一代设置、会话与当前模型迁移。
-- `src/model.rs`：加载嵌入或自定义 Inox2D `.inp` 模型。
-- `src/rig.rs`：解析原 Live2D 参数烘焙数据，恢复变形、透明度和层级动画。
-- `src/render.rs`：预乘 Alpha 三角形光栅化、遮罩、层级排序、按键顶层反馈和 Rune `NativeSurface` 帧输出。
-- `src/key_images.rs`：内嵌上一代三套模型的按键爪子图层。
-- `assets/models/*.inp`：由上一代 `.moc3`、纹理和配置转换得到的 Inox2D 模型。
-- `assets/backgrounds/*.png`：上一代三套模式背景。
-- `assets/key-images/*.png`：上一代键盘和手柄按键爪子图层。
-- `assets/icons/*`：由模型挥手姿态渲染的 PNG / ICO 应用图标。
+- `src/app.rs`: Rune multi-window handling, settings page, dragging, fading, idle hiding, mirroring, and model-import state.
+- `src/input.rs`: `rdev` global keyboard/mouse hooks, `gilrs` gamepad polling, device toggles, shortcuts, and dead zones.
+- `src/shared.rs`: cross-thread settings, held-key sets, activity timestamps, window visibility, and quit requests.
+- `src/tray.rs`: Rune system tray menu and rendered icon.
+- `src/icon.rs`: PNG / ICO icon generation from the Inox2D waving pose.
+- `src/autostart.rs`: launch-at-login management through `auto-launch`.
+- `src/typing_stats.rs`: global character statistics, Windows IME composition-commit detection, and persistence.
+- `src/stability.rs`: crash log and panic hook.
+- `src/importer.rs`: custom model import, Live2D → Inox2D conversion, and key-layer copying.
+- `src/legacy_migration.rs`: migration of legacy settings, session state, and the active model.
+- `src/model.rs`: loading embedded or custom Inox2D `.inp` models.
+- `src/rig.rs`: parsing baked original Live2D parameter data and restoring deformation, opacity, and layer animation.
+- `src/render.rs`: premultiplied-alpha triangle rasterization, masks, layer sorting, topmost key feedback, and Rune `NativeSurface` frame output.
+- `src/key_images.rs`: embedded key-paw layers for the three legacy models.
+- `assets/models/*.inp`: Inox2D models converted from legacy `.moc3`, textures, and configuration.
+- `assets/backgrounds/*.png`: backgrounds for the three legacy scenes.
+- `assets/key-images/*.png`: legacy keyboard and gamepad key-paw layers.
+- `assets/icons/*`: PNG / ICO application icons rendered from the model's waving pose.
 
-图标可直接重新渲染：`cargo run --bin bongo-cat -- --render-icon assets/icons`
+Icons can be rendered directly with: `cargo run --bin bongo-cat -- --render-icon assets/icons`
 
-转换只用于生成仓库内的最终运行资产；`old_models/` 已忽略并从工作区删除，不参与构建，也不会提交。
+Conversion is used only to produce the final runtime assets committed to the repository. `old_models/` is ignored, has been removed from the workspace, is not part of the build, and is never committed.
 
-## 许可
+## License
 
-项目代码沿用仓库的 **MPL-2.0**。第三方依赖与自定义模型转换器的许可说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+The project code is licensed under the repository's **MPL-2.0**. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency and custom-model converter licenses.
 
-其中 Live2D 转换依赖 **MINT / mint-core**，使用 **PolyForm Noncommercial 1.0.0** 许可；商业分发前需要取得相应授权或替换转换依赖。
+The Live2D conversion dependency **MINT / mint-core** uses the **PolyForm Noncommercial 1.0.0** license; commercial distribution requires appropriate authorization or replacement of that conversion dependency.
