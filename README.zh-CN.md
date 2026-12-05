@@ -2,9 +2,36 @@
 
 [English](README.md) | 中文
 
-使用 **Rust + Inox2D + Rune** 实现的 Windows 桌面猫咪。透明桌宠和设置页由 Rune 原生窗口绘制，猫咪模型由 Inox2D 运行时驱动。
+[![最新版本](https://img.shields.io/github/v/release/voidcatcn/BongoCat?style=flat-square&label=release)](https://github.com/voidcatcn/BongoCat/releases/latest)
+[![下载量](https://img.shields.io/github/downloads/voidcatcn/BongoCat/total?style=flat-square&label=downloads)](https://github.com/voidcatcn/BongoCat/releases/latest)
+[![Release 工作流](https://github.com/voidcatcn/BongoCat/actions/workflows/release.yml/badge.svg)](https://github.com/voidcatcn/BongoCat/actions/workflows/release.yml)
+[![许可证](https://img.shields.io/github/license/voidcatcn/BongoCat?style=flat-square)](https://github.com/voidcatcn/BongoCat/blob/main/LICENSE)
+
+**开源、精准复刻经典 Bongo Cat 的 Rust 桌面宠物，基于 Inox2D 与 Rune 构建。**
+
+实时响应键盘、鼠标和手柄操作，支持鼠标穿透、悬停淡出、始终置顶、自由移动、镜像、自定义模型，以及从上一代 BongoCat 一键迁移。
 
 ![BongoCat 预览](docs/preview.png)
+
+## 下载
+
+[**下载最新版本 →**](https://github.com/voidcatcn/BongoCat/releases/latest)
+
+| 平台 | 安装包 |
+|---|---|
+| Windows x86_64 | 安装器或便携 ZIP |
+| macOS universal | Apple Silicon + Intel 应用包 |
+| Linux x86_64 | 便携 tar.gz |
+
+发行版无需安装 Rust 工具链。
+
+## 核心亮点
+
+- **原版模型复刻**：还原 standard、keyboard、gamepad 三套场景、桌面遮挡层级和爪子动画。
+- **实时输入反馈**：支持键盘、鼠标、手柄，以及兼容中文 IME 的打字统计。
+- **桌面原生体验**：鼠标穿透、始终置顶、悬停淡出、待机隐藏、自由移动和镜像。
+- **可扩展模型**：导入 `.inp` 或上一代 Live2D 模型，并迁移旧版设置。
+- **性能优先**：事件驱动渲染、自适应缓存，以及 Fat LTO Release 优化。
 
 ## 当前功能
 
@@ -197,6 +224,14 @@ resources/right-keys/*.png
 图标可直接重新渲染：`cargo run --bin bongo-cat -- --render-icon assets/icons`
 
 转换只用于生成仓库内的最终运行资产；`old_models/` 已忽略并从工作区删除，不参与构建，也不会提交。
+
+## 参与贡献
+
+欢迎提交 Issue 和 Pull Request。如果 BongoCat 对你有帮助，请给仓库点一个 Star，并把最新版本分享给其他桌面宠物爱好者。
+
+- [反馈问题](https://github.com/voidcatcn/BongoCat/issues/new)
+- [查看待处理 Issue](https://github.com/voidcatcn/BongoCat/issues)
+- [为仓库点 Star](https://github.com/voidcatcn/BongoCat)
 
 ## 许可
 

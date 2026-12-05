@@ -2,9 +2,36 @@
 
 [中文文档](README.zh-CN.md) | English
 
-A Windows desktop cat built with **Rust + Inox2D + Rune**. The transparent desktop pet and settings window are rendered by Rune's native window layer, while the cat model is driven by the Inox2D runtime.
+[![Latest release](https://img.shields.io/github/v/release/voidcatcn/BongoCat?style=flat-square&label=release)](https://github.com/voidcatcn/BongoCat/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/voidcatcn/BongoCat/total?style=flat-square&label=downloads)](https://github.com/voidcatcn/BongoCat/releases/latest)
+[![Release workflow](https://github.com/voidcatcn/BongoCat/actions/workflows/release.yml/badge.svg)](https://github.com/voidcatcn/BongoCat/actions/workflows/release.yml)
+[![License](https://img.shields.io/github/license/voidcatcn/BongoCat?style=flat-square)](https://github.com/voidcatcn/BongoCat/blob/main/LICENSE)
+
+**An open-source, frame-accurate Bongo Cat desktop pet built with Rust, Inox2D, and Rune.**
+
+BongoCat reacts to keyboard, mouse, and gamepad input in real time. It supports click-through, hover fading, always-on-top, free positioning, mirroring, custom models, and migration from the classic BongoCat version.
 
 ![BongoCat preview](docs/preview.png)
+
+## Download
+
+[**Download the latest release →**](https://github.com/voidcatcn/BongoCat/releases/latest)
+
+| Platform | Package |
+|---|---|
+| Windows x86_64 | Installer or portable ZIP |
+| macOS universal | Apple Silicon + Intel app bundle |
+| Linux x86_64 | Portable tarball |
+
+No Rust toolchain is required for prebuilt releases.
+
+## Highlights
+
+- **Authentic legacy models**: Standard, Keyboard, and Gamepad scenes with the original desktop layering and paw animations.
+- **Real-time input reactions**: keyboard, mouse, and gamepad support with IME-aware typing statistics.
+- **Desktop-native control**: click-through, always-on-top, hover fade, idle hiding, free movement, and mirroring.
+- **Customizable**: import `.inp` or legacy Live2D models and migrate settings from the previous BongoCat.
+- **Efficient by design**: event-driven rendering, adaptive caches, and release builds optimized with Fat LTO.
 
 ## Features
 
@@ -197,6 +224,14 @@ Both the legacy gamepad layer names `LeftTrigger` / `LeftTrigger2` and the curre
 Icons can be rendered directly with: `cargo run --bin bongo-cat -- --render-icon assets/icons`
 
 Conversion is used only to produce the final runtime assets committed to the repository. `old_models/` is ignored, has been removed from the workspace, is not part of the build, and is never committed.
+
+## Contributing
+
+Issues and pull requests are welcome. If BongoCat is useful to you, please star the repository and share the latest release with other desktop-pet fans.
+
+- [Report a bug](https://github.com/voidcatcn/BongoCat/issues/new)
+- [Browse open issues](https://github.com/voidcatcn/BongoCat/issues)
+- [Star the repository](https://github.com/voidcatcn/BongoCat)
 
 ## License
 
