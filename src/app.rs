@@ -12,9 +12,10 @@ use rune::{
 };
 
 use crate::autostart;
+use crate::cache_policy::ResourceBudget;
 use crate::config::{
-    MAX_FPS, MAX_RENDER_QUALITY, MAX_SCALE, MIN_FPS, MIN_RENDER_QUALITY, MIN_SCALE, ModelChoice,
-    Settings, models_dir,
+    MAX_FPS, MAX_RENDER_QUALITY, MAX_RESOURCE_BUDGET, MAX_SCALE, MIN_FPS, MIN_RENDER_QUALITY,
+    MIN_RESOURCE_BUDGET, MIN_SCALE, ModelChoice, Settings, models_dir,
 };
 use crate::importer;
 use crate::render::{CatRenderer, SceneKind, VisualState};
@@ -126,11 +127,25 @@ fn effective_render_fps(fps_limit: u32, pointer_only: bool) -> u32 {
     }
 }
 
-fn render_scale_for(display_scale: f32, model_scale: f32, render_quality: u32) -> f32 {
+fn render_scale_for(
+    display_scale: f32,
+    model_scale: f32,
+    render_quality: u32,
+    budget_scale: f32,
+) -> f32 {
     let quality = render_quality.clamp(MIN_RENDER_QUALITY, MAX_RENDER_QUALITY) as f32 / 100.0;
+    let budget_quality = quality * budget_scale.clamp(0.01, 1.0);
     (display_scale.clamp(0.5, 2.0) * model_scale)
-        .max(quality)
-        .min(MAX_RENDER_SCALE * quality)
+        .max(budget_quality)
+        .min(MAX_RENDER_SCALE * budget_quality)
+}
+
+fn resource_budget_for(settings: &Settings) -> ResourceBudget {
+    ResourceBudget::new(
+        settings.cpu_budget_percent,
+        settings.ram_budget_percent,
+        settings.gpu_budget_percent,
+    )
 }
 
 fn should_return_to_idle(
@@ -176,6 +191,7 @@ impl PetWindow {
         let surface = NativeSurface::new();
         surface.set_mirrored(settings.mirror);
         let mut renderer = CatRenderer::new()?;
+        renderer.set_resource_budget(resource_budget_for(&settings));
         if let Err(error) = renderer.set_custom_model(settings.custom_model_path.as_deref()) {
             eprintln!("加载自定义模型失败: {error:#}");
         }
@@ -285,6 +301,9 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     if state.settings_version != version {
         state.settings = state.shared.settings();
         state.settings_version = version;
+        state
+            .renderer
+            .set_resource_budget(resource_budget_for(&state.settings));
         force_render = true;
         if state.loaded_custom_path != state.settings.custom_model_path {
             if let Err(error) = state
@@ -446,10 +465,12 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     state.right_stick += (right_target - state.right_stick) * smoothing;
 
     let opacity = state.debug_opacity.unwrap_or(state.opacity);
+    let budget_scale = state.renderer.render_scale();
     let scale = render_scale_for(
         tx.scale(),
         state.settings.scale,
         state.settings.render_quality,
+        budget_scale,
     );
     let width = (PET_BASE_WIDTH * scale).round() as u32;
     let height = (PET_BASE_HEIGHT * scale).round() as u32;
@@ -503,10 +524,9 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     let draw_now = should_render && render_due(now, state.last_render_at, target_fps);
     if draw_now {
         state.last_render_at = Some(now);
-        match state
-            .renderer
-            .render(width, height, now as f32, dt, &visual, &overlays)
-        {
+        match state.renderer.render_with_fps(
+            width, height, now as f32, dt, &visual, &overlays, target_fps,
+        ) {
             Ok(pixels) => {
                 state.revision = state.revision.wrapping_add(1);
                 let frame = ByteFrame {
@@ -1166,6 +1186,56 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
                 .color(theme.text_secondary),
         );
 
+    let resource_card = card(theme)
+        .key("resource-budget-card")
+        .child(section_title("资源预算", theme))
+        .child(
+            text(
+                "百分比表示允许使用的当前剩余资源。预算越低，缓存、渲染分辨率与帧时间目标越保守。",
+            )
+            .w_full()
+            .wrap()
+            .font(type_::LABEL)
+            .color(theme.text_secondary),
+        )
+        .child(slider_row(SliderRow {
+            key: "cpu-budget-slider",
+            title: "CPU 预算",
+            value_text: format!("{}%", state.settings.cpu_budget_percent),
+            value: resource_budget_slider_value(state.settings.cpu_budget_percent),
+            theme,
+            accent,
+            on_live: set_cpu_budget,
+            on_commit: persist,
+        }))
+        .child(slider_row(SliderRow {
+            key: "ram-budget-slider",
+            title: "内存预算",
+            value_text: format!("{}%", state.settings.ram_budget_percent),
+            value: resource_budget_slider_value(state.settings.ram_budget_percent),
+            theme,
+            accent,
+            on_live: set_ram_budget,
+            on_commit: persist,
+        }))
+        .child(slider_row(SliderRow {
+            key: "gpu-budget-slider",
+            title: "GPU 预算",
+            value_text: format!("{}%", state.settings.gpu_budget_percent),
+            value: resource_budget_slider_value(state.settings.gpu_budget_percent),
+            theme,
+            accent,
+            on_live: set_gpu_budget,
+            on_commit: persist,
+        }))
+        .child(
+            text("CPU 与 GPU 预算共同限制像素吞吐并参与帧时间自适应；GPU 预算不依赖厂商驱动接口。")
+                .w_full()
+                .wrap()
+                .font(type_::LABEL)
+                .color(theme.text_secondary),
+        );
+
     col()
         .key("appearance-page")
         .w_full()
@@ -1173,6 +1243,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         .child(model_card)
         .child(display_card)
         .child(performance_card)
+        .child(resource_card)
 }
 
 fn behavior_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -> El {
@@ -1967,6 +2038,33 @@ fn set_render_quality(state: &mut SettingsWindowState, value: f32) {
     sync_settings(state);
 }
 
+fn resource_budget_slider_value(percent: u32) -> f32 {
+    let percent = percent.clamp(MIN_RESOURCE_BUDGET, MAX_RESOURCE_BUDGET);
+    (percent.saturating_sub(MIN_RESOURCE_BUDGET) as f32
+        / (MAX_RESOURCE_BUDGET - MIN_RESOURCE_BUDGET) as f32)
+        .clamp(0.0, 1.0)
+}
+
+fn resource_budget_from_slider(value: f32) -> u32 {
+    let span = (MAX_RESOURCE_BUDGET - MIN_RESOURCE_BUDGET) as f32;
+    (MIN_RESOURCE_BUDGET as f32 + value.clamp(0.0, 1.0) * span).round() as u32
+}
+
+fn set_cpu_budget(state: &mut SettingsWindowState, value: f32) {
+    state.settings.cpu_budget_percent = resource_budget_from_slider(value);
+    sync_settings(state);
+}
+
+fn set_ram_budget(state: &mut SettingsWindowState, value: f32) {
+    state.settings.ram_budget_percent = resource_budget_from_slider(value);
+    sync_settings(state);
+}
+
+fn set_gpu_budget(state: &mut SettingsWindowState, value: f32) {
+    state.settings.gpu_budget_percent = resource_budget_from_slider(value);
+    sync_settings(state);
+}
+
 fn set_fps_limit(state: &mut SettingsWindowState, value: f32) {
     let span = (MAX_FPS - MIN_FPS) as f32;
     state.settings.fps_limit = (MIN_FPS as f32 + value.clamp(0.0, 1.0) * span).round() as u32;
@@ -2420,6 +2518,25 @@ mod tests {
     }
 
     #[test]
+    fn appearance_page_exposes_all_resource_budget_sliders() {
+        let settings = Settings {
+            auto_check_updates: false,
+            ..Settings::default()
+        };
+        let state = SettingsWindow::new(Shared::new(settings));
+        let mut runtime = rune::Runtime::new(
+            state,
+            settings_view,
+            (SETTINGS_WIDTH, SETTINGS_HEIGHT),
+            rune::Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        assert!(runtime.find("cpu-budget-slider").is_some());
+        assert!(runtime.find("ram-budget-slider").is_some());
+        assert!(runtime.find("gpu-budget-slider").is_some());
+    }
+
+    #[test]
     fn input_scene_returns_to_idle_after_keys_are_released() {
         assert!(should_return_to_idle(
             InputKind::Keyboard,
@@ -2487,10 +2604,11 @@ mod tests {
 
     #[test]
     fn render_quality_supersamples_small_models_and_scales_large_models() {
-        assert!((render_scale_for(1.0, 0.25, 100) - 1.0).abs() < 1e-6);
-        assert!((render_scale_for(1.0, 3.0, 100) - MAX_RENDER_SCALE).abs() < 1e-6);
-        assert!((render_scale_for(1.0, 3.0, 200) - 3.0).abs() < 1e-6);
-        assert!((render_scale_for(1.0, 0.25, 50) - 0.5).abs() < 1e-6);
+        assert!((render_scale_for(1.0, 0.25, 100, 1.0) - 1.0).abs() < 1e-6);
+        assert!((render_scale_for(1.0, 3.0, 100, 1.0) - MAX_RENDER_SCALE).abs() < 1e-6);
+        assert!((render_scale_for(1.0, 3.0, 200, 1.0) - 3.0).abs() < 1e-6);
+        assert!((render_scale_for(1.0, 0.25, 50, 1.0) - 0.5).abs() < 1e-6);
+        assert!((render_scale_for(1.0, 0.25, 100, 0.5) - 0.5).abs() < 1e-6);
     }
 
     #[test]

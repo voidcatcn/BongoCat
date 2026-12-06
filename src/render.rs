@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::cache_policy::AdaptiveCacheController;
+use crate::cache_policy::{AdaptiveCacheController, ResourceBudget};
 
 use anyhow::{Context, Result};
 use glam::{Mat4, Vec2};
@@ -1103,6 +1103,16 @@ impl CatRenderer {
         })
     }
 
+    pub fn set_resource_budget(&mut self, resource_budget: ResourceBudget) {
+        if self.adaptive.set_resource_budget(resource_budget) {
+            self.apply_cache_budget();
+        }
+    }
+
+    pub fn render_scale(&self) -> f32 {
+        self.adaptive.render_scale()
+    }
+
     pub fn set_custom_model(&mut self, model_path: Option<&Path>) -> Result<()> {
         let next = model_path
             .filter(|path| path.exists())
@@ -1176,6 +1186,7 @@ impl CatRenderer {
         }
     }
 
+    #[cfg(test)]
     pub fn render(
         &mut self,
         width: u32,
@@ -1185,11 +1196,25 @@ impl CatRenderer {
         state: &VisualState,
         overlays: &[KeyOverlay],
     ) -> Result<Vec<u8>> {
+        self.render_with_fps(width, height, elapsed, dt, state, overlays, 30)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_with_fps(
+        &mut self,
+        width: u32,
+        height: u32,
+        elapsed: f32,
+        dt: f32,
+        state: &VisualState,
+        overlays: &[KeyOverlay],
+        fps_limit: u32,
+    ) -> Result<Vec<u8>> {
         self.maintain();
         let started = Instant::now();
         let result = self.render_internal(width, height, elapsed, dt, state, overlays, false);
         let frame_ms = started.elapsed().as_secs_f32() * 1_000.0;
-        if self.adaptive.observe_frame(frame_ms) {
+        if self.adaptive.observe_frame(frame_ms, fps_limit) {
             self.apply_cache_budget();
         }
         result

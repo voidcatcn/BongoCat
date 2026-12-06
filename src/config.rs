@@ -12,7 +12,10 @@ pub const MIN_FPS: u32 = 10;
 pub const MAX_FPS: u32 = 144;
 pub const MIN_RENDER_QUALITY: u32 = 50;
 pub const MAX_RENDER_QUALITY: u32 = 200;
+pub const MIN_RESOURCE_BUDGET: u32 = 1;
+pub const MAX_RESOURCE_BUDGET: u32 = 100;
 const DEFAULT_RENDER_QUALITY: u32 = 100;
+const DEFAULT_RESOURCE_BUDGET: u32 = 100;
 const DEFAULT_FPS: u32 = 30;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -44,6 +47,9 @@ pub struct Settings {
     pub scale: f32,
     pub fps_limit: u32,
     pub render_quality: u32,
+    pub cpu_budget_percent: u32,
+    pub ram_budget_percent: u32,
+    pub gpu_budget_percent: u32,
     pub position: Option<(i32, i32)>,
     pub model_choice: ModelChoice,
     pub custom_model_path: Option<PathBuf>,
@@ -78,6 +84,9 @@ impl Default for Settings {
             scale: 0.88,
             fps_limit: DEFAULT_FPS,
             render_quality: DEFAULT_RENDER_QUALITY,
+            cpu_budget_percent: DEFAULT_RESOURCE_BUDGET,
+            ram_budget_percent: DEFAULT_RESOURCE_BUDGET,
+            gpu_budget_percent: DEFAULT_RESOURCE_BUDGET,
             position: None,
             model_choice: ModelChoice::Auto,
             custom_model_path: None,
@@ -142,6 +151,15 @@ impl Settings {
         self.render_quality = self
             .render_quality
             .clamp(MIN_RENDER_QUALITY, MAX_RENDER_QUALITY);
+        self.cpu_budget_percent = self
+            .cpu_budget_percent
+            .clamp(MIN_RESOURCE_BUDGET, MAX_RESOURCE_BUDGET);
+        self.ram_budget_percent = self
+            .ram_budget_percent
+            .clamp(MIN_RESOURCE_BUDGET, MAX_RESOURCE_BUDGET);
+        self.gpu_budget_percent = self
+            .gpu_budget_percent
+            .clamp(MIN_RESOURCE_BUDGET, MAX_RESOURCE_BUDGET);
         self.gamepad_dead_zone = self.gamepad_dead_zone.clamp(0.0, 0.9);
         if self.model_choice == ModelChoice::Custom
             && !self
@@ -295,6 +313,20 @@ mod tests {
         assert_eq!(settings.render_quality, MAX_RENDER_QUALITY);
     }
     #[test]
+    fn resource_budgets_are_clamped_to_the_supported_range() {
+        let mut settings = Settings {
+            cpu_budget_percent: 0,
+            ram_budget_percent: 1_000,
+            gpu_budget_percent: 50,
+            ..Settings::default()
+        };
+        settings.clamp();
+        assert_eq!(settings.cpu_budget_percent, MIN_RESOURCE_BUDGET);
+        assert_eq!(settings.ram_budget_percent, MAX_RESOURCE_BUDGET);
+        assert_eq!(settings.gpu_budget_percent, 50);
+    }
+
+    #[test]
     fn older_settings_files_gain_legacy_input_defaults() {
         let mut settings: Settings = serde_json::from_str("{}").expect("empty settings");
         assert!(settings.typing_stats_enabled);
@@ -304,5 +336,8 @@ mod tests {
         assert!(!settings.ignore_gamepad);
         assert!(!settings.show_all_pressed_keys);
         assert!((settings.gamepad_dead_zone - 0.18).abs() < f32::EPSILON);
+        assert_eq!(settings.cpu_budget_percent, DEFAULT_RESOURCE_BUDGET);
+        assert_eq!(settings.ram_budget_percent, DEFAULT_RESOURCE_BUDGET);
+        assert_eq!(settings.gpu_budget_percent, DEFAULT_RESOURCE_BUDGET);
     }
 }

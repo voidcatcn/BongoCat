@@ -44,6 +44,7 @@ No Rust toolchain is required for prebuilt releases.
 - Keyboard, mouse, and gamepad input can be enabled or disabled independently; disabling an input source immediately clears its held-key state.
 - Adjustable cat size from 25% to 300% and a render frame-rate limit from 10 to 144 FPS.
 - Adjustable render quality from 50% to 200%; small models use supersampling by default to reduce aliasing.
+- Independent CPU, RAM, and GPU budgets expressed as percentages of currently available resources. Lower budgets produce more conservative adaptive caches, pixel throughput, and frame-time targets.
 - Transparent, borderless, always-on-top window with optional mouse click-through.
 - Hover fade with a configurable delay and smooth transition, restoring opacity after the pointer leaves the cat.
 - Auto-hide after inactivity; keyboard, mouse, or gamepad activity wakes the cat immediately.
@@ -185,8 +186,10 @@ Both the legacy gamepad layer names `LeftTrigger` / `LeftTrigger2` and the curre
 - Key and background layers are clipped to their alpha bounds; decoded cache for all 71 key images dropped from about 61.5 MiB to 4.4 MiB.
 - Masks sample only alpha, reuse snapshots across frames using a mask-mesh structural signature, and reuse the full-canvas mask buffer per model instead of allocating and freeing it every frame.
 - Static parts and mask parts are cached as 8-bit premultiplied images by local bounds and released immediately when the model or window size changes.
-- The cache budget is calculated continuously with no fixed presets: reserve `max(512 MiB, total RAM / 8)` first, distribute the remainder proportionally, and allow up to a 50% increase based on frame-time EWMA, with a hard limit of 2–18 MiB.
-- The total cache is split continuously between parts and masks at roughly 2:1; it shrinks immediately under memory pressure and enables the static background layer only when the cache reaches 4 MiB without pressure.
+- The RAM budget directly caps the adaptive cache while the CPU budget also scales cache construction and the frame-time target. Cache size remains continuous and still reserves `max(512 MiB, total RAM / 8)` before applying the selected percentage.
+- CPU and GPU budgets scale pixel work by the square root of the lowest selected budget, because raster and composite cost grow roughly with pixel area. Frame-time EWMA can reduce render resolution further when the measured frame exceeds the allowed budget, then gradually recover when headroom returns.
+- The GPU budget controls portable pixel throughput instead of relying on vendor-specific driver utilization APIs, so it behaves consistently across Windows, macOS, and Linux.
+- The total cache is split continuously between parts and masks at roughly 2:1; it shrinks immediately under memory pressure and enables the static background layer only after reaching the budget-scaled threshold without pressure.
 - Small canvases use two render threads by default to reduce scheduling and memory-bandwidth overhead; override with `BONGO_RENDER_THREADS=1..8`.
 - When only the mouse position changes, rendering is capped at 30 FPS. The default frame rate is 30 FPS and remains configurable from 10 to 144 FPS.
 - Startup and model switching decode only the active model, background, and key layers; idle memory no longer retains all three scenes.
