@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 const DEFAULT_HOVER_OPACITY: f32 = 0.14;
 const DEFAULT_FADE_MS: u32 = 360;
 const DEFAULT_IDLE_HIDE_DELAY_MS: u32 = 60_000;
-pub const MIN_SCALE: f32 = 0.25;
+pub const MIN_SCALE: f32 = 0.10;
 pub const MAX_SCALE: f32 = 3.0;
 pub const MIN_FPS: u32 = 10;
 pub const MAX_FPS: u32 = 144;

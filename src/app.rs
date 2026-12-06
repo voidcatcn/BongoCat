@@ -30,6 +30,7 @@ pub const SETTINGS_HEIGHT: f32 = 700.0;
 const APP_TITLE: TextStyle = TextStyle::new(20.0, 650.0);
 const SECTION_TITLE: TextStyle = TextStyle::new(12.0, 600.0);
 const MAX_RENDER_SCALE: f32 = 1.5;
+const MAX_SUPERSAMPLE_FACTOR: f32 = 4.0;
 const INPUT_IDLE_RETURN_SECONDS: f32 = 0.7;
 const POINTER_RENDER_FPS: u32 = 30;
 
@@ -135,9 +136,20 @@ fn render_scale_for(
 ) -> f32 {
     let quality = render_quality.clamp(MIN_RENDER_QUALITY, MAX_RENDER_QUALITY) as f32 / 100.0;
     let budget_quality = quality * budget_scale.clamp(0.01, 1.0);
-    (display_scale.clamp(0.5, 2.0) * model_scale)
-        .max(budget_quality)
+    let natural_scale = (display_scale.clamp(0.5, 2.0) * model_scale).max(0.01);
+    let render_floor = budget_quality.min(natural_scale * MAX_SUPERSAMPLE_FACTOR);
+    natural_scale
+        .max(render_floor)
         .min(MAX_RENDER_SCALE * budget_quality)
+}
+
+fn model_scale_slider_value(scale: f32) -> f32 {
+    let scale = scale.clamp(MIN_SCALE, MAX_SCALE);
+    ((scale / MIN_SCALE).ln() / (MAX_SCALE / MIN_SCALE).ln()).clamp(0.0, 1.0)
+}
+
+fn model_scale_from_slider(value: f32) -> f32 {
+    MIN_SCALE * (MAX_SCALE / MIN_SCALE).powf(value.clamp(0.0, 1.0))
 }
 
 fn resource_budget_for(settings: &Settings) -> ResourceBudget {
@@ -1106,7 +1118,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
             key: "size-slider",
             title: "猫咪大小",
             value_text: format!("{:.0}%", state.settings.scale * 100.0),
-            value: ((state.settings.scale - MIN_SCALE) / (MAX_SCALE - MIN_SCALE)).clamp(0.0, 1.0),
+            value: model_scale_slider_value(state.settings.scale),
             theme,
             accent,
             on_live: set_model_scale,
@@ -2072,8 +2084,7 @@ fn set_fps_limit(state: &mut SettingsWindowState, value: f32) {
 }
 
 fn set_model_scale(state: &mut SettingsWindowState, value: f32) {
-    state.settings.scale =
-        (MIN_SCALE + value.clamp(0.0, 1.0) * (MAX_SCALE - MIN_SCALE)).clamp(MIN_SCALE, MAX_SCALE);
+    state.settings.scale = model_scale_from_slider(value);
     sync_settings(state);
 }
 
@@ -2603,12 +2614,26 @@ mod tests {
     }
 
     #[test]
+    fn model_size_slider_uses_a_logarithmic_range() {
+        assert!((model_scale_from_slider(0.0) - MIN_SCALE).abs() < 1e-6);
+        assert!((model_scale_from_slider(1.0) - MAX_SCALE).abs() < 1e-6);
+        let low_step = model_scale_from_slider(0.1) - model_scale_from_slider(0.0);
+        let high_step = model_scale_from_slider(1.0) - model_scale_from_slider(0.9);
+        assert!(low_step < high_step);
+        for value in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let scale = model_scale_from_slider(value);
+            assert!((model_scale_slider_value(scale) - value).abs() < 1e-6);
+        }
+    }
+
+    #[test]
     fn render_quality_supersamples_small_models_and_scales_large_models() {
         assert!((render_scale_for(1.0, 0.25, 100, 1.0) - 1.0).abs() < 1e-6);
         assert!((render_scale_for(1.0, 3.0, 100, 1.0) - MAX_RENDER_SCALE).abs() < 1e-6);
         assert!((render_scale_for(1.0, 3.0, 200, 1.0) - 3.0).abs() < 1e-6);
         assert!((render_scale_for(1.0, 0.25, 50, 1.0) - 0.5).abs() < 1e-6);
         assert!((render_scale_for(1.0, 0.25, 100, 0.5) - 0.5).abs() < 1e-6);
+        assert!((render_scale_for(1.0, MIN_SCALE, 100, 1.0) - 0.4).abs() < 1e-6);
     }
 
     #[test]

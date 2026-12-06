@@ -42,7 +42,7 @@ No Rust toolchain is required for prebuilt releases.
 - Displays the most recent key on each hand by default, with an optional mode that stacks every pressed key in press order.
 - Supports manually locking the scene to Auto, Standard, Keyboard, Gamepad, or a custom model.
 - Keyboard, mouse, and gamepad input can be enabled or disabled independently; disabling an input source immediately clears its held-key state.
-- Adjustable cat size from 25% to 300% and a render frame-rate limit from 10 to 144 FPS.
+- Adjustable cat size from 10% to 300% and a render frame-rate limit from 10 to 144 FPS.
 - Adjustable render quality from 50% to 200%; small models use supersampling by default to reduce aliasing.
 - Independent CPU, RAM, and GPU budgets expressed as percentages of currently available resources. Lower budgets produce more conservative adaptive caches, pixel throughput, and frame-time targets.
 - Transparent, borderless, always-on-top window with optional mouse click-through.
