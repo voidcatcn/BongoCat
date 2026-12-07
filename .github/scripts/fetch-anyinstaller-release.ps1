@@ -12,6 +12,7 @@ $components = @(
         Repository = "Anyinstaller/packager"
         Tag = "v0.1.2"
         Asset = "packager-windows-x64.zip"
+        ExpectedSha256 = "b56e3e755cc3667ffe60c4c4bb4bd846ab0b97b09888b3b6568b03749cf4e031"
         Executable = "packager.exe"
     },
     @{
@@ -19,6 +20,7 @@ $components = @(
         Repository = "Anyinstaller/stub"
         Tag = "v0.1.2"
         Asset = "stub-windows-x64.zip"
+        ExpectedSha256 = "24d8605fceea0652415e91dc8d22a5b00fe4f076b8f52bd38f071cde487f84fb"
         Executable = "stub.exe"
     },
     @{
@@ -26,6 +28,7 @@ $components = @(
         Repository = "Anyinstaller/voidclient"
         Tag = "v0.2.0"
         Asset = "voidclient-windows-x64.zip"
+        ExpectedSha256 = "ccc57496e764809e9e858a1b379365a5cb32a5516d126896d861cb2224c88b5f"
         Executable = "client.exe"
     },
     @{
@@ -33,6 +36,7 @@ $components = @(
         Repository = "Anyinstaller/voidbackend"
         Tag = "v0.1.2"
         Asset = "voidbackend-windows-x64.zip"
+        ExpectedSha256 = "1e3a0fefdf68bf75141279324f71fb75ec4fd0827b3a5dbb5530814ebac21eb5"
         Executable = "backend.exe"
     }
 )
@@ -62,6 +66,9 @@ foreach ($component in $components) {
     $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
     if ($actual -ne $expected) {
         throw "SHA-256 mismatch for $($component.Asset): expected $expected, got $actual"
+    }
+    if ($actual -ne $component.ExpectedSha256) {
+        throw "Pinned SHA-256 mismatch for $($component.Asset): expected $($component.ExpectedSha256), got $actual. Review and update the pin deliberately."
     }
 
     Expand-Archive -LiteralPath $archive -DestinationPath $directory -Force

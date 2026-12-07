@@ -8,6 +8,8 @@ use serde_json::Value;
 
 use crate::rig::Rig;
 
+const MAX_MODEL_TEXTURES: usize = 64;
+
 pub struct InpModel {
     pub model: Model,
     pub rig: Rig,
@@ -17,6 +19,11 @@ pub struct InpModel {
 pub fn load_inp(data: &[u8]) -> Result<InpModel> {
     let payload = extract_payload(data)?;
     let mut model = parse_inp(Cursor::new(data)).context("解析 Inox2D 模型失败")?;
+    if model.textures.len() > MAX_MODEL_TEXTURES {
+        return Err(anyhow!(
+            "模型纹理数量超过上限（最大 {MAX_MODEL_TEXTURES} 个）"
+        ));
+    }
     let rig = Rig::from_payload(&payload, model.textures.len()).context("建立模型参数绑定失败")?;
     let canvas = payload
         .get("meta")
@@ -27,6 +34,11 @@ pub fn load_inp(data: &[u8]) -> Result<InpModel> {
                 canvas.first()?.as_f64()? as f32,
                 canvas.get(1)?.as_f64()? as f32,
             ))
+        })
+        .filter(|canvas| {
+            canvas.is_finite()
+                && (1.0..=16_384.0).contains(&canvas.x)
+                && (1.0..=16_384.0).contains(&canvas.y)
         })
         .unwrap_or_else(|| Vec2::new(612.0, 354.0));
     model.puppet.init_transforms();

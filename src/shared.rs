@@ -638,7 +638,11 @@ mod tests {
 
     #[test]
     fn typing_stats_accumulate_and_are_preserved_in_settings_snapshots() {
-        let shared = Shared::new(Settings::default());
+        let settings = Settings {
+            typing_stats_enabled: true,
+            ..Settings::default()
+        };
+        let shared = Shared::new(settings);
         shared.add_typing_characters(2);
         shared.add_typing_characters(3);
         assert_eq!(shared.typing_stats(), (5, 5));

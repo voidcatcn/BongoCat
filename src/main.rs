@@ -14,6 +14,7 @@ mod model;
 mod platform_memory;
 mod render;
 mod rig;
+mod safe_io;
 mod shared;
 mod stability;
 mod tray;

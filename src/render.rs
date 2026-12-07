@@ -9,9 +9,9 @@ use std::time::Instant;
 
 use crate::cache_policy::{AdaptiveCacheController, ResourceBudget};
 
+use crate::safe_io;
 use anyhow::{Context, Result};
 use glam::{Mat4, Vec2};
-use image::ImageFormat;
 use inox2d::model::Model;
 use inox2d::node::InoxNodeUuid;
 use inox2d::node::components::{Mask, MaskMode, Masks};
@@ -24,6 +24,12 @@ use crate::key_images;
 use crate::model::{InpModel, load_inp};
 use crate::rig::{Evaluation, Rig};
 use crate::shared::{InputKind, KeyOverlay, KeySide};
+
+const MAX_KEY_IMAGES: usize = 256;
+const MAX_KEY_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_KEY_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
+const MAX_MODEL_TEXTURES: usize = 64;
+const MAX_MODEL_TEXTURE_PIXELS: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SceneKind {
@@ -79,9 +85,7 @@ struct Bitmap {
 
 impl Bitmap {
     fn decode(bytes: &[u8]) -> Result<Self> {
-        let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
-            .context("解码 PNG 资源失败")?
-            .into_rgba8();
+        let image = safe_io::decode_png_limited(bytes, "PNG 资源")?;
         let width = image.width();
         let height = image.height();
         let rgba = image.into_raw();
@@ -133,9 +137,7 @@ struct Texture {
 
 impl Texture {
     fn from_inp_texture(bytes: &[u8]) -> Result<Self> {
-        let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
-            .context("解码 PNG 纹理失败")?
-            .into_rgba8();
+        let image = safe_io::decode_png_limited(bytes, "PNG 纹理")?;
         let width = image.width();
         let height = image.height();
         let rgba = image
@@ -233,20 +235,37 @@ fn load_key_image_directory(directory: &Path) -> Result<HashMap<String, Bitmap>>
     if !directory.is_dir() {
         return Ok(images);
     }
+    let mut total_bytes = 0u64;
+    let mut total_pixels = 0u64;
     for entry in fs::read_dir(directory)
         .with_context(|| format!("读取按键图层目录失败：{}", directory.display()))?
     {
         let entry = entry?;
-        let path = entry.path();
-        if !path.is_file() || path.extension().and_then(|value| value.to_str()) != Some("png") {
+        if !entry.file_type()?.is_file() {
             continue;
+        }
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("png") {
+            continue;
+        }
+        if images.len() >= MAX_KEY_IMAGES {
+            anyhow::bail!("按键图层数量超过上限（最大 {MAX_KEY_IMAGES} 个）");
         }
         let Some(name) = path.file_stem().and_then(|value| value.to_str()) else {
             continue;
         };
-        let bytes =
-            fs::read(&path).with_context(|| format!("读取按键图层失败：{}", path.display()))?;
-        images.insert(name.to_owned(), Bitmap::from_png(&bytes)?);
+        let bytes = safe_io::read_limited(&path, safe_io::MAX_PNG_BYTES, "按键图层")?;
+        total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+        if total_bytes > MAX_KEY_IMAGE_BYTES {
+            anyhow::bail!("按键图层总大小超过上限（最大 64 MiB）");
+        }
+        let bitmap = Bitmap::from_png(&bytes)?;
+        total_pixels =
+            total_pixels.saturating_add(u64::from(bitmap.width) * u64::from(bitmap.height));
+        if total_pixels > MAX_KEY_IMAGE_PIXELS {
+            anyhow::bail!("按键图层像素总量超过上限（最大 1600 万像素）");
+        }
+        images.insert(name.to_owned(), bitmap);
     }
     Ok(images)
 }
@@ -307,10 +326,22 @@ impl SceneBundle {
             rig,
             canvas,
         } = load_inp(data)?;
+        if model.textures.len() > MAX_MODEL_TEXTURES {
+            anyhow::bail!("模型纹理数量超过上限（最大 {MAX_MODEL_TEXTURES} 个）");
+        }
+        let mut texture_pixels = 0u64;
         let textures = model
             .textures
             .iter()
-            .map(|texture| Texture::from_inp_texture(&texture.data))
+            .map(|texture| {
+                let decoded = Texture::from_inp_texture(&texture.data)?;
+                texture_pixels = texture_pixels
+                    .saturating_add(u64::from(decoded.width) * u64::from(decoded.height));
+                if texture_pixels > MAX_MODEL_TEXTURE_PIXELS {
+                    anyhow::bail!("模型纹理像素总量超过上限（最大 1600 万像素）");
+                }
+                Ok(decoded)
+            })
             .collect::<Result<Vec<_>>>()?;
         model.textures.clear();
         model.textures.shrink_to_fit();
@@ -1055,13 +1086,14 @@ impl RenderSet {
     }
 
     fn custom(model_path: &Path) -> Result<Self> {
-        let data = fs::read(model_path)
-            .with_context(|| format!("读取自定义模型失败：{}", model_path.display()))?;
+        let data = safe_io::read_limited(model_path, safe_io::MAX_MODEL_BYTES, "自定义模型")?;
         let bundle = SceneBundle::new(&data)?;
         let root = model_path.parent().unwrap_or_else(|| Path::new("."));
         let background_path = model_path.with_file_name("custom-background.png");
         let background = if background_path.exists() {
-            Bitmap::from_png(&fs::read(&background_path)?)?
+            let bytes =
+                safe_io::read_limited(&background_path, safe_io::MAX_PNG_BYTES, "自定义模型背景")?;
+            Bitmap::from_png(&bytes)?
         } else {
             Bitmap::transparent()
         };

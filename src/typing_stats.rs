@@ -5,6 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rdev::Key;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::shared::Shared;
 
@@ -223,8 +224,8 @@ impl Default for UiaTextTracker {
 impl UiaTextTracker {
     fn reset(&mut self) {
         self.element = None;
-        self.committed_text.clear();
-        self.observed_text.clear();
+        self.committed_text.zeroize();
+        self.observed_text.zeroize();
         self.observed_since = Instant::now();
     }
 
@@ -237,6 +238,7 @@ impl UiaTextTracker {
         let automation = self.automation.as_ref()?;
         let element = unsafe { automation.GetFocusedElement().ok()? };
         if unsafe { element.CurrentIsPassword().ok()?.as_bool() } {
+            self.reset();
             return Some(0);
         }
         let active_composition = unsafe {
@@ -250,7 +252,7 @@ impl UiaTextTracker {
         if active_composition {
             return Some(0);
         }
-        let text = unsafe {
+        let text = Zeroizing::new(unsafe {
             element
                 .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
                 .ok()
@@ -264,7 +266,7 @@ impl UiaTextTracker {
                         .and_then(|pattern| pattern.CurrentValue().ok())
                         .map(|text| text.to_string())
                 })
-        }?;
+        }?);
         let now = Instant::now();
         let same_element = self.element.as_ref().is_some_and(|previous| unsafe {
             automation
@@ -274,13 +276,16 @@ impl UiaTextTracker {
         });
         if !same_element {
             self.element = Some(element);
+            self.committed_text.zeroize();
             self.committed_text.clone_from(&text);
-            self.observed_text = text;
+            self.observed_text.zeroize();
+            self.observed_text.clone_from(&text);
             self.observed_since = now;
             return Some(0);
         }
-        if text != self.observed_text {
-            self.observed_text = text;
+        if text.as_str() != self.observed_text {
+            self.observed_text.zeroize();
+            self.observed_text.clone_from(&text);
             self.observed_since = now;
             return Some(0);
         }
@@ -288,6 +293,7 @@ impl UiaTextTracker {
             return Some(0);
         }
         let count = count_inserted_text(&self.committed_text, &self.observed_text);
+        self.committed_text.zeroize();
         self.committed_text.clone_from(&self.observed_text);
         self.observed_since = now;
         Some(count)

@@ -7,7 +7,11 @@ param(
     [Parameter(Mandatory)] [string] $Client,
     [Parameter(Mandatory)] [string] $Backend,
     [Parameter(Mandatory)] [string] $Output,
-    [string] $Icon
+    [string] $Icon,
+    [string] $PfxPath,
+    [string] $PfxPasswordEnv,
+    [string] $Thumbprint,
+    [string] $TimestampUrl
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,6 +38,27 @@ if ($Icon) {
     $Icon = Resolve-File $Icon
 }
 
+$hasPfx = -not [string]::IsNullOrWhiteSpace($PfxPath)
+$hasThumbprint = -not [string]::IsNullOrWhiteSpace($Thumbprint)
+if ($hasPfx -and $hasThumbprint) {
+    throw "Choose only one signing mode: PFX or certificate thumbprint."
+}
+if ($hasPfx) {
+    if ([string]::IsNullOrWhiteSpace($PfxPasswordEnv)) {
+        throw "PfxPasswordEnv is required with PfxPath."
+    }
+    if ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($PfxPasswordEnv))) {
+        throw "The signing password environment variable is not set: $PfxPasswordEnv"
+    }
+    $PfxPath = Resolve-File $PfxPath
+}
+if ($hasThumbprint -and $Thumbprint -notmatch '^[0-9A-Fa-f]{40}$') {
+    throw "Thumbprint must be a 40-character SHA-1 hexadecimal value."
+}
+if (-not $hasPfx -and -not $hasThumbprint -and -not [string]::IsNullOrWhiteSpace($TimestampUrl)) {
+    throw "TimestampUrl requires PFX or thumbprint signing."
+}
+
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $tempRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 $buildRoot = Join-Path $tempRoot ("bongocat-anyinstaller-" + [Guid]::NewGuid().ToString("N"))
@@ -44,6 +69,7 @@ New-Item -ItemType Directory -Path $payloadDir -Force | Out-Null
 Copy-Item -LiteralPath $Executable -Destination (Join-Path $payloadDir "BongoCat.exe") -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot "README.md") -Destination $payloadDir -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot "THIRD_PARTY_NOTICES.md") -Destination $payloadDir -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot "SECURITY.md") -Destination $payloadDir -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot "LICENSE") -Destination $payloadDir -Force
 Compress-Archive -Path (Join-Path $payloadDir "*") -DestinationPath $payloadZip -CompressionLevel Optimal
 
@@ -84,7 +110,18 @@ $outputPath = [IO.Path]::GetFullPath($Output)
 $outputDirectory = Split-Path -Parent $outputPath
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 
-& $Packager build --build-dir $buildRoot --output $outputPath --unsigned
+$signArguments = if ($hasPfx) {
+    @("--pfx", $PfxPath, "--pfx-password-env", $PfxPasswordEnv)
+} elseif ($hasThumbprint) {
+    @("--thumbprint", $Thumbprint)
+} else {
+    @("--unsigned")
+}
+if (-not [string]::IsNullOrWhiteSpace($TimestampUrl)) {
+    $signArguments += @("--timestamp-url", $TimestampUrl)
+}
+
+& $Packager build --build-dir $buildRoot --output $outputPath @signArguments
 if ($LASTEXITCODE -ne 0) {
     throw "Anyinstaller packager failed with exit code $LASTEXITCODE"
 }
@@ -93,7 +130,10 @@ if (-not (Test-Path -LiteralPath $outputPath -PathType Leaf)) {
 }
 
 $signature = Get-AuthenticodeSignature -LiteralPath $outputPath
-if ($signature.Status -ne "NotSigned") {
+if (($hasPfx -or $hasThumbprint) -and $signature.Status -ne "Valid") {
+    throw "Expected a valid signed installer, got signature status: $($signature.Status)"
+}
+if (-not $hasPfx -and -not $hasThumbprint -and $signature.Status -ne "NotSigned") {
     throw "Expected an unsigned installer, got signature status: $($signature.Status)"
 }
 $file = Get-Item -LiteralPath $outputPath

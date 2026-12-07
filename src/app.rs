@@ -1018,6 +1018,7 @@ fn settings_nav_item(
 }
 
 fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -> El {
+    let importing = state.import_receiver.is_some();
     let custom_available = state
         .settings
         .custom_model_path
@@ -1093,12 +1094,17 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
                 .child(
                     action_button(
                         "import-model",
-                        "导入模型…",
+                        if importing {
+                            "正在导入…"
+                        } else {
+                            "导入模型…"
+                        },
                         false,
                         theme,
                         accent,
                         start_import,
                     )
+                    .disabled(importing)
                     .w(112.0),
                 )
                 .child(
@@ -1534,7 +1540,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
         .child(toggle_row(
             "typing-stats-enabled",
             "启用打字统计",
-            "关闭后暂停累计，已有统计会保留",
+            "默认关闭；开启后会读取焦点控件文本用于计数，仅在内存中处理",
             state.settings.typing_stats_enabled,
             ToggleField::TypingStats,
             theme,
@@ -1576,7 +1582,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
                 ),
         )
         .child(
-            text("仅统计字符数量，不保存输入内容；中文 IME 按提交后的字符计数")
+            text("仅保存字符数量，不保存输入内容；开启后会短暂读取焦点控件文本，切换窗口或密码控件时清零")
                 .w_full()
                 .wrap()
                 .font(type_::LABEL)
@@ -2149,6 +2155,9 @@ fn start_legacy_migration(state: &mut SettingsWindowState, tx: &mut Tx) {
 }
 
 fn start_import(state: &mut SettingsWindowState, _tx: &mut Tx) {
+    if state.import_receiver.is_some() {
+        return;
+    }
     let Some(path) = rfd::FileDialog::new()
         .set_title("导入 BongoCat / Live2D 模型")
         .add_filter("支持的模型", &["moc3", "json", "inp"])

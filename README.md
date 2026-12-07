@@ -52,13 +52,13 @@ No Rust toolchain is required for prebuilt releases.
 - Gaze direction is mapped across the entire display instead of being limited to the cat window.
 - Horizontal and vertical flipping, X/Y mouse-axis inversion, overall opacity, and fade duration controls.
 - Gamepad stick dead zone support, driving button, trigger, stick, and highlight animations.
-- The settings page shows current-session and cumulative input character counts, provides a statistics toggle and one-click reset, and displays the app version at the top. Only counts are stored, never input content. On Windows, UI Automation compares focused text and covers Chinese IME in TSF, UWP, and browser apps, with traditional IMM composition text as a fallback.
+- The settings page shows current-session and cumulative input character counts, provides a statistics toggle and one-click reset, and displays the app version at the top. Typing statistics are off by default. When enabled, only counts are stored, never input content; temporary focused-text buffers are zeroized when possible and password controls are skipped. On Windows, UI Automation compares focused text and covers Chinese IME in TSF, UWP, and browser apps, with traditional IMM composition text as a fallback.
 - CPU rasterization uses multicore parallelism, transparent-layer bounds clipping, and idle-frame skipping.
 - Only the active model, background, and key-layer render resources are retained; old resources are released when switching scenes.
 - The settings page is organized into Appearance, Interaction, Input, and System sections, builds only the active section, and follows the system light/dark theme automatically.
 - System tray menu and launch-at-login support; login launches show only the cat and keep the settings window hidden.
 - Automatic or manual migration of settings, position, flip state, and the active model from the previous BongoCat version.
-- Update checks on startup; systems in China use the `gh.meali.top` mirror first and fall back to GitHub directly on failure.
+- Update checks on startup; systems in China may use the `gh.meali.top` metadata mirror first and fall back to GitHub directly on failure. Release and download URLs are reconstructed from the validated version tag against the official GitHub repository.
 - App, window, and tray icons are rendered from the existing Inox2D model in a waving pose rather than hand-drawn artwork.
 - Imports custom `.inp` models as well as legacy Live2D `.moc3` / `.model3.json` model packages.
 - Importing a legacy model also copies its `resources/left-keys` and `resources/right-keys` key layers.
@@ -235,6 +235,10 @@ Issues and pull requests are welcome. If BongoCat is useful to you, please star 
 - [Report a bug](https://github.com/voidcatcn/BongoCat/issues/new)
 - [Browse open issues](https://github.com/voidcatcn/BongoCat/issues)
 - [Star the repository](https://github.com/voidcatcn/BongoCat)
+
+## Security
+
+Security policy and known transitive dependency exceptions are documented in [SECURITY.md](SECURITY.md). Custom model paths are confined to the selected model directory, image decoding is resource-limited, and model imports are staged with rollback.
 
 ## License
 

@@ -99,7 +99,7 @@ impl Default for Settings {
             autostart: false,
             auto_check_updates: true,
             typing_characters: 0,
-            typing_stats_enabled: true,
+            typing_stats_enabled: false,
             legacy_migration_version: 0,
         }
     }
@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn older_settings_files_gain_legacy_input_defaults() {
         let mut settings: Settings = serde_json::from_str("{}").expect("empty settings");
-        assert!(settings.typing_stats_enabled);
+        assert!(!settings.typing_stats_enabled);
         settings.clamp();
         assert!(!settings.ignore_keyboard);
         assert!(!settings.ignore_pointer);

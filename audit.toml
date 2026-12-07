@@ -1,0 +1,16 @@
+# RustSec exceptions are limited to advisories that are not reachable in
+# BongoCat's current Live2D import path. Remove an entry as soon as its
+# upstream dependency can be upgraded.
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0194", # quick-xml: only moc2cmo CMO3/CAN3 XML paths
+    "RUSTSEC-2026-0195", # quick-xml: only moc2cmo CMO3/CAN3 XML paths
+    "RUSTSEC-2026-0367", # zip: extraction APIs are not used by BongoCat
+    "RUSTSEC-2026-0368", # zip: extraction APIs are not used by BongoCat
+    "RUSTSEC-2026-0369", # zip: extraction APIs are not used by BongoCat
+    "RUSTSEC-2026-0429", # zip: extraction APIs are not used by BongoCat
+    "RUSTSEC-2026-0545", # zip: encrypted/AES extraction is not used
+    "RUSTSEC-2026-0546", # zip: extraction APIs are not used by BongoCat
+    "RUSTSEC-2026-0547", # zip: legacy extraction decoders are not used
+    "RUSTSEC-2026-0548", # zip: stream extraction is not used by BongoCat
+]

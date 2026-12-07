@@ -7,6 +7,14 @@ use mint_core::moc3::Moc3;
 use mint_core::model::Model;
 use serde_json::{Value, json};
 
+use crate::safe_io::{self, MAX_MANIFEST_BYTES, MAX_MODEL_BYTES, MAX_PNG_BYTES};
+
+const MAX_TEXTURES: usize = 64;
+const MAX_TEXTURE_PIXELS: u64 = 16 * 1024 * 1024;
+const MAX_KEY_IMAGES: usize = 256;
+const MAX_KEY_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_KEY_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
+
 #[derive(Debug)]
 pub struct ImportResult {
     pub name: String,
@@ -28,33 +36,121 @@ pub fn import_model(source: &Path, destination: &Path) -> Result<ImportResult> {
         .trim_end_matches(".model3")
         .to_owned();
 
-    let (inp, background) = match extension.as_str() {
-        "inp" => (
-            patch_inp(fs::read(source)?, &name, None)?,
-            find_background(source),
-        ),
-        "moc3" => convert_live2d(source, &name)?,
-        "json" => {
-            let manifest = source;
-            let moc = moc_from_manifest(manifest)?;
-            convert_with_manifest(&moc, manifest, &name)?
+    let staging = create_staging_directory(destination)?;
+    let result = (|| -> Result<()> {
+        let (inp, background) = match extension.as_str() {
+            "inp" => (
+                patch_inp(
+                    safe_io::read_limited(source, MAX_MODEL_BYTES, "Inox2D 模型")?,
+                    &name,
+                    None,
+                )?,
+                find_background(source),
+            ),
+            "moc3" => convert_live2d(source, &name)?,
+            "json" => {
+                let manifest = source;
+                let moc = moc_from_manifest(manifest)?;
+                convert_with_manifest(&moc, manifest, &name)?
+            }
+            _ => bail!("不支持的模型格式：请选择 .moc3、.model3.json 或 .inp"),
+        };
+
+        fs::write(staging.join("custom.inp"), inp).context("写入自定义 Inox2D 模型失败")?;
+        if let Some(background) = background {
+            let bytes = safe_io::read_limited(&background, MAX_PNG_BYTES, "自定义模型背景")?;
+            safe_io::decode_png_limited(&bytes, "自定义模型背景")?;
+            fs::write(staging.join("custom-background.png"), bytes)
+                .context("写入自定义模型背景失败")?;
         }
-        _ => bail!("不支持的模型格式：请选择 .moc3、.model3.json 或 .inp"),
-    };
+        copy_key_images(source, &staging)?;
+        Ok(())
+    })();
 
-    let inp_path = destination.join("custom.inp");
-    fs::write(&inp_path, inp).context("写入自定义 Inox2D 模型失败")?;
-
-    let background_path = destination.join("custom-background.png");
-    if let Some(background) = background {
-        fs::copy(&background, &background_path).context("复制自定义模型背景失败")?;
-    } else if background_path.exists() {
-        fs::remove_file(&background_path).ok();
+    if let Err(error) = result {
+        remove_path(&staging).ok();
+        return Err(error);
     }
 
-    copy_key_images(source, destination)?;
+    if let Err(error) = commit_staged_import(destination, &staging) {
+        remove_path(&staging).ok();
+        return Err(error);
+    }
 
-    Ok(ImportResult { name, inp_path })
+    Ok(ImportResult {
+        name,
+        inp_path: destination.join("custom.inp"),
+    })
+}
+
+fn create_staging_directory(destination: &Path) -> Result<PathBuf> {
+    let staging = destination.join(format!(
+        ".import-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    ));
+    fs::create_dir(&staging)
+        .with_context(|| format!("创建模型导入临时目录失败：{}", staging.display()))?;
+    Ok(staging)
+}
+
+fn commit_staged_import(destination: &Path, staging: &Path) -> Result<()> {
+    let backup = destination.join(format!(
+        ".import-backup-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    ));
+    fs::create_dir(&backup).context("创建模型导入回滚目录失败")?;
+
+    let names = ["custom.inp", "custom-background.png", "key-images"];
+    let mut backed_up = Vec::new();
+    let mut installed = Vec::new();
+    let result = (|| -> Result<()> {
+        for name in names {
+            let target = destination.join(name);
+            if target.exists() {
+                fs::rename(&target, backup.join(name))
+                    .with_context(|| format!("备份旧模型资源失败：{}", target.display()))?;
+                backed_up.push(name);
+            }
+        }
+        for name in names {
+            let source = staging.join(name);
+            if source.exists() {
+                fs::rename(&source, destination.join(name))
+                    .with_context(|| format!("安装新模型资源失败：{}", source.display()))?;
+                installed.push(name);
+            }
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = result {
+        let mut rollback_errors = Vec::new();
+        for name in installed.into_iter().rev() {
+            if let Err(error) = remove_path(&destination.join(name)) {
+                rollback_errors.push(format!("{name}: {error}"));
+            }
+        }
+        for name in backed_up.into_iter().rev() {
+            if let Err(error) = fs::rename(backup.join(name), destination.join(name)) {
+                rollback_errors.push(format!("{name}: {error}"));
+            }
+        }
+        remove_path(&backup).ok();
+        if rollback_errors.is_empty() {
+            return Err(error);
+        }
+        bail!("{error:#}；回滚旧模型失败：{}", rollback_errors.join("；"));
+    }
+
+    remove_path(&backup).ok();
+    remove_path(staging).ok();
+    Ok(())
 }
 
 fn convert_live2d(source: &Path, name: &str) -> Result<(Vec<u8>, Option<PathBuf>)> {
@@ -67,42 +163,44 @@ fn convert_with_manifest(
     manifest: &Path,
     name: &str,
 ) -> Result<(Vec<u8>, Option<PathBuf>)> {
-    let manifest_json: Value = serde_json::from_slice(
-        &fs::read(manifest).with_context(|| format!("读取 {} 失败", manifest.display()))?,
-    )
+    let manifest_json: Value = serde_json::from_slice(&safe_io::read_limited(
+        manifest,
+        MAX_MANIFEST_BYTES,
+        "模型清单",
+    )?)
     .with_context(|| format!("解析 {} 失败", manifest.display()))?;
     let directory = manifest.parent().unwrap_or_else(|| Path::new("."));
-    let textures = manifest_json["FileReferences"]["Textures"]
+    let texture_refs = manifest_json["FileReferences"]["Textures"]
         .as_array()
-        .into_iter()
-        .flatten()
-        .map(|texture| {
-            let path = directory.join(texture.as_str().unwrap_or_default().replace('\\', "/"));
-            image::open(&path)
-                .map(|image| image.into_rgba8())
-                .with_context(|| format!("读取模型纹理失败：{}", path.display()))
-        })
-        .collect::<Result<Vec<_>>>()?;
+        .ok_or_else(|| anyhow!("模型清单缺少 FileReferences.Textures"))?;
+    if texture_refs.len() > MAX_TEXTURES {
+        bail!("模型纹理数量超过上限（最大 {MAX_TEXTURES} 个）");
+    }
+    let mut textures = Vec::with_capacity(texture_refs.len());
+    let mut texture_pixels = 0u64;
+    for texture in texture_refs {
+        let texture = texture
+            .as_str()
+            .ok_or_else(|| anyhow!("模型清单包含无效纹理路径"))?;
+        let path = safe_io::resolve_contained_file(directory, texture)?;
+        let image = safe_io::load_png_file(&path, "模型纹理")?;
+        texture_pixels =
+            texture_pixels.saturating_add(u64::from(image.width()) * u64::from(image.height()));
+        if texture_pixels > MAX_TEXTURE_PIXELS {
+            bail!("模型纹理像素总量超过上限（最大 1600 万像素）");
+        }
+        textures.push(image);
+    }
     if textures.is_empty() {
         bail!("模型没有可用纹理");
     }
 
-    let moc = Moc3::parse(
-        &fs::read(moc_path)
-            .with_context(|| format!("读取 Live2D 模型失败：{}", moc_path.display()))?,
-    )
-    .map_err(|error| anyhow!("解析 Live2D 模型失败：{error}"))?;
+    let moc_bytes = safe_io::read_limited(moc_path, MAX_MODEL_BYTES, "Live2D 模型")?;
+    let moc = Moc3::parse(&moc_bytes).map_err(|error| anyhow!("解析 Live2D 模型失败：{error}"))?;
     let mut model = Model::new(&moc);
     model.hide_default_hidden(moc_path);
     let mut raw = Vec::new();
-    write_inp_ext(
-        &moc,
-        &mut model,
-        &textures,
-        &mint_core::inp::sidecars(moc_path),
-        &mut raw,
-    )
-    .context("转换为 Inochi2D 失败")?;
+    write_inp_ext(&moc, &mut model, &textures, &[], &mut raw).context("转换为 Inochi2D 失败")?;
     let inp = patch_inp(
         raw,
         name,
@@ -112,20 +210,22 @@ fn convert_with_manifest(
 }
 
 fn moc_from_manifest(manifest: &Path) -> Result<PathBuf> {
-    let value: Value = serde_json::from_slice(&fs::read(manifest).context("读取模型清单失败")?)
-        .context("解析模型清单失败")?;
+    let value: Value = serde_json::from_slice(&safe_io::read_limited(
+        manifest,
+        MAX_MANIFEST_BYTES,
+        "模型清单",
+    )?)
+    .context("解析模型清单失败")?;
     let moc = value["FileReferences"]["Moc"]
         .as_str()
         .ok_or_else(|| anyhow!("模型清单缺少 FileReferences.Moc"))?;
-    Ok(manifest
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(moc.replace('\\', "/")))
+    let directory = manifest.parent().unwrap_or_else(|| Path::new("."));
+    safe_io::resolve_contained_file(directory, moc)
 }
 
 fn find_manifest_for_moc(moc: &Path) -> Result<PathBuf> {
     let direct = moc.with_extension("model3.json");
-    if direct.exists() {
+    if direct.is_file() {
         return Ok(direct);
     }
     let directory = moc.parent().unwrap_or_else(|| Path::new("."));
@@ -142,11 +242,10 @@ fn find_manifest_for_moc(moc: &Path) -> Result<PathBuf> {
         {
             continue;
         }
-        let Ok(value) = fs::read(&path)
-            .ok()
-            .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
-            .ok_or(())
-        else {
+        let Ok(data) = safe_io::read_limited(&path, MAX_MANIFEST_BYTES, "模型清单") else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_slice::<Value>(&data) else {
             continue;
         };
         let Some(reference) = value["FileReferences"]["Moc"].as_str() else {
@@ -167,12 +266,16 @@ fn find_manifest_for_moc(moc: &Path) -> Result<PathBuf> {
 }
 
 fn copy_key_images(source: &Path, destination: &Path) -> Result<()> {
+    let root = source
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .canonicalize()
+        .context("解析模型目录失败")?;
     let target = destination.join("key-images");
-    if target.exists() {
-        fs::remove_dir_all(&target).context("清理旧自定义模型按键图层失败")?;
-    }
+    let mut count = 0usize;
+    let mut total_bytes = 0u64;
+    let mut total_pixels = 0u64;
 
-    let root = source.parent().unwrap_or_else(|| Path::new("."));
     for (side, candidates) in [
         (
             "left",
@@ -190,30 +293,57 @@ fn copy_key_images(source: &Path, destination: &Path) -> Result<()> {
         else {
             continue;
         };
+        let source_directory = source_directory
+            .canonicalize()
+            .with_context(|| format!("解析按键图层目录失败：{}", source_directory.display()))?;
+        if !source_directory.starts_with(&root) {
+            bail!("按键图层目录越出模型目录：{}", source_directory.display());
+        }
+
         let target_directory = target.join(side);
         fs::create_dir_all(&target_directory).context("创建自定义模型按键图层目录失败")?;
         for entry in fs::read_dir(&source_directory)
             .with_context(|| format!("读取按键图层目录失败：{}", source_directory.display()))?
         {
             let entry = entry?;
-            let path = entry.path();
-            if path.is_file() && path.extension().and_then(|value| value.to_str()) == Some("png") {
-                fs::copy(&path, target_directory.join(entry.file_name()))
-                    .with_context(|| format!("复制按键图层失败：{}", path.display()))?;
+            if !entry.file_type()?.is_file() {
+                continue;
             }
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("png") {
+                continue;
+            }
+            count += 1;
+            if count > MAX_KEY_IMAGES {
+                bail!("按键图层数量超过上限（最大 {MAX_KEY_IMAGES} 个）");
+            }
+            let bytes = safe_io::read_limited(&path, MAX_PNG_BYTES, "按键图层")?;
+            total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+            if total_bytes > MAX_KEY_IMAGE_BYTES {
+                bail!("按键图层总大小超过上限（最大 64 MiB）");
+            }
+            let image = safe_io::decode_png_limited(&bytes, "按键图层")?;
+            total_pixels =
+                total_pixels.saturating_add(u64::from(image.width()) * u64::from(image.height()));
+            if total_pixels > MAX_KEY_IMAGE_PIXELS {
+                bail!("按键图层像素总量超过上限（最大 1600 万像素）");
+            }
+            fs::write(target_directory.join(entry.file_name()), bytes)
+                .with_context(|| format!("复制按键图层失败：{}", path.display()))?;
         }
     }
     Ok(())
 }
+
 fn find_background(source: &Path) -> Option<PathBuf> {
     let directory = source.parent().unwrap_or_else(|| Path::new("."));
     [
-        directory.join("resources").join("background.png"),
-        directory.join("background.png"),
-        directory.join("custom-background.png"),
+        "resources/background.png",
+        "background.png",
+        "custom-background.png",
     ]
     .into_iter()
-    .find(|path| path.exists())
+    .find_map(|candidate| safe_io::resolve_contained_file(directory, candidate).ok())
 }
 
 fn patch_inp(data: Vec<u8>, name: &str, canvas: Option<(u32, u32)>) -> Result<Vec<u8>> {
@@ -257,7 +387,7 @@ fn patch_inp(data: Vec<u8>, name: &str, canvas: Option<(u32, u32)>) -> Result<Ve
         meta.insert("bongoCanvas".into(), json!([width, height]));
     }
     json.as_object_mut()
-        .expect("INP payload is an object")
+        .ok_or_else(|| anyhow!("INP 参数根节点必须是对象"))?
         .insert(
             "physics".into(),
             json!({"pixelsPerMeter": 1000.0, "gravity": 9.8}),
@@ -295,20 +425,33 @@ fn remove_empty_masks(value: &mut Value) {
     }
 }
 
+fn remove_path(path: &Path) -> std::io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.file_type().is_dir() && !metadata.file_type().is_symlink() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn imports_previous_key_artwork_with_the_model() {
-        let root = std::env::temp_dir().join(format!(
-            "bongo-cat-key-image-import-test-{}-{}",
+    fn temp_root(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "bongo-cat-import-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
-        ));
+        ))
+    }
+
+    #[test]
+    fn imports_previous_key_artwork_with_the_model() {
+        let root = temp_root("key-images");
         let source_directory = root.join("source");
         let resources = source_directory.join("resources").join("left-keys");
         let destination = root.join("models");
@@ -335,16 +478,10 @@ mod tests {
         );
         std::fs::remove_dir_all(root).ok();
     }
+
     #[test]
     fn imports_an_inp_model_into_the_custom_slot() {
-        let root = std::env::temp_dir().join(format!(
-            "bongo-cat-import-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let root = temp_root("inp");
         let source = root.join("source.inp");
         let destination = root.join("models");
         std::fs::create_dir_all(&root).unwrap();
@@ -360,18 +497,38 @@ mod tests {
     }
 
     #[test]
+    fn failed_import_preserves_previous_model() {
+        let root = temp_root("preserve");
+        let destination = root.join("models");
+        std::fs::create_dir_all(&destination).unwrap();
+        let existing = destination.join("custom.inp");
+        std::fs::write(&existing, b"previous model").unwrap();
+        let invalid = root.join("invalid.inp");
+        std::fs::write(&invalid, b"not an inp").unwrap();
+
+        assert!(import_model(&invalid, &destination).is_err());
+        assert_eq!(std::fs::read(&existing).unwrap(), b"previous model");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn manifest_paths_cannot_escape_the_model_directory() {
+        let root = temp_root("manifest-path");
+        let model = root.join("model");
+        std::fs::create_dir_all(&model).unwrap();
+        let manifest = model.join("cat.model3.json");
+        std::fs::write(&manifest, r#"{"FileReferences":{"Moc":"../outside.moc3"}}"#).unwrap();
+
+        assert!(moc_from_manifest(&manifest).is_err());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn external_old_live2d_package_can_be_imported() {
         let Ok(manifest) = std::env::var("BONGO_TEST_MODEL3") else {
             return;
         };
-        let root = std::env::temp_dir().join(format!(
-            "bongo-cat-live2d-import-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let root = temp_root("live2d");
         let destination = root.join("models");
         let imported = import_model(Path::new(&manifest), &destination)
             .expect("previous Live2D package should import");
