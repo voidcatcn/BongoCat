@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
@@ -20,14 +20,20 @@ pub fn is_enabled() -> Result<bool> {
     let matches_current_app = true;
     Ok(matches_current_app)
 }
+
 pub fn set_enabled(enabled: bool) -> Result<()> {
     validate_request(enabled, crate::config::portable_mode())?;
     let launcher = launcher()?;
     if enabled {
-        launcher.enable().context("启用开机自启动失败")
+        launcher.enable().context("启用开机自启动失败")?;
     } else {
-        launcher.disable().context("关闭开机自启动失败")
+        launcher.disable().context("关闭开机自启动失败")?;
     }
+    #[cfg(target_os = "windows")]
+    if let Err(error) = retire_legacy_startup_shortcut() {
+        eprintln!("清理旧版开机自启动快捷方式失败: {error:#}");
+    }
+    Ok(())
 }
 
 pub fn sync_shared(shared: &Shared) {
@@ -43,13 +49,21 @@ pub fn sync_shared(shared: &Shared) {
         }
         return;
     }
+    let desired = shared.settings().autostart;
     let Ok(enabled) = is_enabled() else {
         return;
     };
-    if shared.settings().autostart == enabled {
+    if desired && !enabled {
+        match set_enabled(true) {
+            Ok(()) => return,
+            Err(error) => eprintln!("修复开机自启动注册失败: {error:#}"),
+        }
+    }
+    if desired == enabled {
         return;
     }
-    shared.update_settings(|settings| settings.autostart = enabled);
+    let next = if desired && !enabled { false } else { enabled };
+    shared.update_settings(|settings| settings.autostart = next);
     if let Err(error) = shared.save_settings() {
         eprintln!("保存开机自启动状态失败: {error}");
     }
@@ -80,9 +94,44 @@ fn registered_command_matches(path: &Path) -> bool {
     let Ok(command) = key.get_string(APP_NAME) else {
         return false;
     };
-    let command = command.to_ascii_lowercase();
-    let path = path.to_string_lossy().to_ascii_lowercase();
+    registered_command_matches_command(&command, path)
+}
+
+#[cfg(target_os = "windows")]
+fn registered_command_matches_command(command: &str, path: &Path) -> bool {
+    let command = command.replace('/', "\\").to_ascii_lowercase();
+    let path = path
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
     command.contains(&path) && command.contains("--autostart")
+}
+
+#[cfg(target_os = "windows")]
+fn retire_legacy_startup_shortcut() -> Result<()> {
+    let appdata = std::env::var_os("APPDATA").context("无法确定 APPDATA")?;
+    let shortcut = startup_shortcut_path(Path::new(&appdata));
+    if !shortcut.is_file() {
+        return Ok(());
+    }
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
+    let backup = shortcut.with_file_name(format!("BongoCat.lnk.disabled-{timestamp}"));
+    std::fs::rename(&shortcut, &backup)
+        .with_context(|| format!("退役旧启动快捷方式失败: {}", shortcut.display()))?;
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn startup_shortcut_path(appdata: &Path) -> PathBuf {
+    appdata
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu")
+        .join("Programs")
+        .join("Startup")
+        .join("BongoCat.lnk")
 }
 
 fn launcher_for(path: &Path, name: &str) -> Result<AutoLaunch> {
@@ -109,5 +158,26 @@ mod tests {
         assert!(validate_request(true, true).is_err());
         assert!(validate_request(false, true).is_ok());
         assert!(validate_request(true, false).is_ok());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn registered_command_matches_normalized_windows_path() {
+        let path = Path::new(r"D:\Apps\BongoCat\BongoCat.exe");
+        assert!(registered_command_matches_command(
+            r#""D:/Apps/BongoCat/BongoCat.exe" --autostart"#,
+            path
+        ));
+        assert!(!registered_command_matches_command(
+            r#""D:\Apps\Other\BongoCat.exe" --autostart"#,
+            path
+        ));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn legacy_startup_shortcut_lives_in_the_current_user_startup_folder() {
+        let path = startup_shortcut_path(Path::new(r"C:\Users\Ali\AppData\Roaming"));
+        assert!(path.ends_with(r"Startup\BongoCat.lnk"));
     }
 }
