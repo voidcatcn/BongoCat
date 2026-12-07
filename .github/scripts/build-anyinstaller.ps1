@@ -110,12 +110,13 @@ $outputPath = [IO.Path]::GetFullPath($Output)
 $outputDirectory = Split-Path -Parent $outputPath
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 
-$signArguments = if ($hasPfx) {
-    @("--pfx", $PfxPath, "--pfx-password-env", $PfxPasswordEnv)
+$signArguments = @()
+if ($hasPfx) {
+    $signArguments = @("--pfx", $PfxPath, "--pfx-password-env", $PfxPasswordEnv)
 } elseif ($hasThumbprint) {
-    @("--thumbprint", $Thumbprint)
+    $signArguments = @("--thumbprint", $Thumbprint)
 } else {
-    @("--unsigned")
+    $signArguments = @("--unsigned")
 }
 if (-not [string]::IsNullOrWhiteSpace($TimestampUrl)) {
     $signArguments += @("--timestamp-url", $TimestampUrl)
