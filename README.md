@@ -46,9 +46,10 @@ No Rust toolchain is required for prebuilt releases.
 - Adjustable render quality from 50% to 200%; small models use supersampling by default to reduce aliasing.
 - Independent CPU, RAM, and GPU budgets expressed as percentages of currently available resources. Lower budgets produce more conservative adaptive caches, pixel throughput, and frame-time targets.
 - Transparent, borderless, always-on-top window with optional mouse click-through.
+- Touch-screen friendly settings controls and pointer dragging, with enlarged slider hit targets.
 - Hover fade with a configurable delay and smooth transition, restoring opacity after the pointer leaves the cat.
 - Auto-hide after inactivity; keyboard, mouse, or gamepad activity wakes the cat immediately.
-- Movement Mode allows free dragging. The cat follows the global physical mouse position while dragging, and its position is saved automatically.
+- Movement Mode allows free dragging with the active mouse, pen, or touch pointer, and its position is saved automatically.
 - Gaze direction is mapped across the entire display instead of being limited to the cat window.
 - Horizontal and vertical flipping, X/Y mouse-axis inversion, overall opacity, and fade duration controls.
 - Gamepad stick dead zone support, driving button, trigger, stick, and highlight animations.

@@ -59,7 +59,6 @@ pub struct PetWindow {
     last_time: Option<f64>,
     revision: u64,
     drag_origin: Option<(i32, i32)>,
-    drag_pointer_origin: Option<(i32, i32)>,
     debug_paws: Option<(f32, f32)>,
     debug_keyboard_paws: Option<(f32, f32)>,
     debug_wave: Option<f32>,
@@ -182,14 +181,15 @@ fn pointer_from_bounds(mouse_x: i32, mouse_y: i32, bounds: ((i32, i32), (u32, u3
     )
 }
 
-fn dragged_position(
-    origin: (i32, i32),
-    pointer_origin: (i32, i32),
-    pointer: (i32, i32),
-) -> (i32, i32) {
+fn dragged_position(origin: (i32, i32), dx: f32, dy: f32, display_scale: f32) -> (i32, i32) {
+    let scale = if display_scale.is_finite() {
+        display_scale.clamp(0.5, 4.0)
+    } else {
+        1.0
+    };
     (
-        origin.0 + pointer.0 - pointer_origin.0,
-        origin.1 + pointer.1 - pointer_origin.1,
+        origin.0.saturating_add((dx * scale).round() as i32),
+        origin.1.saturating_add((dy * scale).round() as i32),
     )
 }
 
@@ -232,7 +232,6 @@ impl PetWindow {
             last_time: None,
             revision: 0,
             drag_origin: None,
-            drag_pointer_origin: None,
             debug_paws: None,
             debug_keyboard_paws: None,
             debug_wave: None,
@@ -378,13 +377,6 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
             .display
             .unwrap_or((placement.content_position, placement.content_size));
         pointer = pointer_from_bounds(mouse_x, mouse_y, display_bounds);
-
-        if let (Some(origin), Some(pointer_origin)) = (state.drag_origin, state.drag_pointer_origin)
-        {
-            let position = dragged_position(origin, pointer_origin, (mouse_x, mouse_y));
-            window.set_position(position);
-            state.settings.position = Some(position);
-        }
     }
 
     if pointer_inside && state.settings.fade_on_hover && !state.edit_mode {
@@ -576,7 +568,7 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     ui_changed
 }
 
-fn pet_drag(state: &mut PetWindow, drag: &mut Drag, _tx: &mut Tx) {
+fn pet_drag(state: &mut PetWindow, drag: &mut Drag, tx: &mut Tx) {
     if !state.edit_mode {
         return;
     }
@@ -587,22 +579,25 @@ fn pet_drag(state: &mut PetWindow, drag: &mut Drag, _tx: &mut Tx) {
     match drag.phase {
         Phase::Down => {
             state.drag_origin = window.placement().map(|placement| placement.position);
-            state.drag_pointer_origin = state.shared.mouse_position();
         }
-        Phase::Move => {}
+        Phase::Move => {
+            if let Some(origin) = state.drag_origin {
+                let position = dragged_position(origin, drag.dx, drag.dy, tx.scale());
+                window.set_position(position);
+                state.settings.position = Some(position);
+            }
+        }
         Phase::Up => {
             let Some(origin) = state.drag_origin else {
                 return;
             };
-            let position = state
-                .shared
-                .mouse_position()
-                .zip(state.drag_pointer_origin)
-                .map(|(pointer, pointer_origin)| dragged_position(origin, pointer_origin, pointer))
-                .unwrap_or(origin);
+            let position = if drag.cancelled() {
+                origin
+            } else {
+                dragged_position(origin, drag.dx, drag.dy, tx.scale())
+            };
             window.set_position(position);
             state.drag_origin = None;
-            state.drag_pointer_origin = None;
             state.settings.position = Some(position);
             state.shared.replace_settings(state.settings.clone());
             persist_shared(&state.shared);
@@ -984,7 +979,7 @@ fn settings_nav_item(
     row()
         .key(format!("settings-nav-{}", section.key()))
         .w_full()
-        .h(38.0)
+        .h(44.0)
         .px(9.0)
         .gap(8.0)
         .center_y()
@@ -1895,7 +1890,10 @@ fn slider_row(spec: SliderRow) -> El {
         on_commit,
     } = spec;
     let width = 326.0;
-    let knob = 14.0;
+    let knob = 18.0;
+    let hit_height = 32.0;
+    let track_y = (hit_height - 4.0) / 2.0;
+    let knob_y = (hit_height - knob) / 2.0;
     let travel = width - knob;
     let to_value = move |x: f32| ((x - knob / 2.0) / travel).clamp(0.0, 1.0);
     let knob_x = value * travel;
@@ -1920,7 +1918,7 @@ fn slider_row(spec: SliderRow) -> El {
         .child(
             el().key("track-hit")
                 .w(width)
-                .h(20.0)
+                .h(hit_height)
                 .role("slider")
                 .label(title)
                 .focusable(true)
@@ -1947,19 +1945,19 @@ fn slider_row(spec: SliderRow) -> El {
                 )
                 .child(
                     el().size(width, 4.0)
-                        .absolute(0.0, 8.0)
+                        .absolute(0.0, track_y)
                         .radius(2.0)
                         .fill(theme.control_track),
                 )
                 .child(
                     el().size(knob / 2.0 + knob_x, 4.0)
-                        .absolute(0.0, 8.0)
+                        .absolute(0.0, track_y)
                         .radius(2.0)
                         .fill(accent),
                 )
                 .child(
                     el().size(knob, knob)
-                        .absolute(knob_x, 3.0)
+                        .absolute(knob_x, knob_y)
                         .radius(knob / 2.0)
                         .fill(theme.knob)
                         .border(0.5, theme.edge)
@@ -1978,7 +1976,7 @@ fn action_button(
 ) -> El {
     row()
         .key(key)
-        .h(38.0)
+        .h(44.0)
         .center()
         .radius(11.0)
         .fill(if primary { accent } else { theme.control_off })
@@ -2011,7 +2009,7 @@ fn model_choice_button(
     row()
         .key(key)
         .grow(1.0)
-        .h(30.0)
+        .h(38.0)
         .center()
         .radius(9.0)
         .fill(if active { accent } else { theme.control_off })
@@ -2532,6 +2530,27 @@ mod tests {
     }
 
     #[test]
+    fn settings_navigation_accepts_touch_taps() {
+        let settings = Settings {
+            auto_check_updates: false,
+            ..Settings::default()
+        };
+        let state = SettingsWindow::new(Shared::new(settings));
+        let mut runtime = rune::Runtime::new(
+            state,
+            settings_view,
+            (SETTINGS_WIDTH, SETTINGS_HEIGHT),
+            rune::Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        let (x, y) = runtime.find("settings-nav-input").expect("input tab");
+        runtime.touch(1, rune::TouchPhase::Started, x, y, 0.0);
+        runtime.touch(1, rune::TouchPhase::Ended, x, y, 0.05);
+        runtime.frame(1.0 / 60.0);
+        assert_eq!(runtime.state.section, SettingsSection::Input);
+    }
+
+    #[test]
     fn settings_open_on_the_appearance_page() {
         assert_eq!(SettingsSection::default(), SettingsSection::Appearance);
         assert_eq!(SettingsSection::ALL.len(), 4);
@@ -2615,11 +2634,10 @@ mod tests {
     }
 
     #[test]
-    fn drag_uses_physical_pointer_delta() {
-        assert_eq!(
-            dragged_position((100, 120), (500, 600), (548, 630)),
-            (148, 150)
-        );
+    fn drag_uses_pointer_delta_at_the_current_display_scale() {
+        assert_eq!(dragged_position((100, 120), 48.0, 30.0, 1.0), (148, 150));
+        assert_eq!(dragged_position((100, 120), 32.0, 20.0, 1.5), (148, 150));
+        assert_eq!(dragged_position((100, 120), f32::NAN, 0.0, 1.0), (100, 120));
     }
 
     #[test]
