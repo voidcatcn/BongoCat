@@ -25,9 +25,8 @@ mod windows_impl {
         RIDEV_INPUTSINK, RIDI_PREPARSEDDATA, RIM_TYPEHID, RegisterRawInputDevices,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetSystemMetrics, MSG,
-        RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
-        WM_INPUT, WNDCLASSW,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW,
+        TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WNDCLASSW,
     };
     use windows::core::w;
 
@@ -36,9 +35,7 @@ mod windows_impl {
 
     const TOUCH_USAGE_PAGE: u16 = 0x0D;
     const TOUCH_SCREEN_USAGE: u16 = 0x04;
-    const CONTACT_IDENTIFIER_USAGE: u16 = 0x51;
     const CONTACT_COUNT_USAGE: u16 = 0x54;
-    const TIP_SWITCH_USAGE: u16 = 0x42;
     const GENERIC_DESKTOP_PAGE: u16 = 0x01;
     const AXIS_X_USAGE: u16 = 0x30;
     const AXIS_Y_USAGE: u16 = 0x31;
@@ -48,7 +45,6 @@ mod windows_impl {
     static RAW_TOUCH_SEEN: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
     static TOUCH_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    static TOUCH_LOG_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
     pub fn spawn(shared: Arc<Shared>) {
         if TOUCH_SHARED.set(shared).is_err() {
@@ -203,17 +199,6 @@ mod windows_impl {
         if !shared.input_allowed(InputKind::Pointer) {
             return;
         }
-        let width = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1);
-        let height = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(1);
-        let screen_x = map_axis(x, profile.x_range, width);
-        let screen_y = map_axis(y, profile.y_range, height);
-        let log_index = TOUCH_LOG_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if log_index < 8 {
-            eprintln!(
-                "触摸坐标 raw={x},{y} screen={screen_x},{screen_y} range={:?},{:?}",
-                profile.x_range, profile.y_range
-            );
-        }
         let normalized_x = normalize_axis(x, profile.x_range);
         let normalized_y = normalize_axis(y, profile.y_range);
         shared.set_touch_pointer(normalized_x * 2.0 - 1.0, 1.0 - normalized_y * 2.0);
@@ -228,7 +213,6 @@ mod windows_impl {
         value_caps: Vec<HIDP_VALUE_CAPS>,
         x_range: (i32, i32),
         y_range: (i32, i32),
-        has_contact_identifier: bool,
     }
 
     impl TouchDevice {
@@ -240,16 +224,6 @@ mod windows_impl {
                 return None;
             }
             for link in 1..self.caps.NumberLinkCollectionNodes {
-                let contact =
-                    self.usage_value(report, TOUCH_USAGE_PAGE, CONTACT_IDENTIFIER_USAGE, link);
-                let tip = self.usage_value(report, TOUCH_USAGE_PAGE, TIP_SWITCH_USAGE, link);
-                let active = contact
-                    .map(|value| value != 0)
-                    .or_else(|| tip.map(|value| value != 0))
-                    .unwrap_or(!self.has_contact_identifier);
-                if !active {
-                    continue;
-                }
                 let Some(x) = self.usage_value(report, GENERIC_DESKTOP_PAGE, AXIS_X_USAGE, link)
                 else {
                     continue;
@@ -258,7 +232,9 @@ mod windows_impl {
                 else {
                     continue;
                 };
-                return Some((x, y));
+                if axis_in_range(x, self.x_range) && axis_in_range(y, self.y_range) {
+                    return Some((x, y));
+                }
             }
             None
         }
@@ -356,18 +332,12 @@ mod windows_impl {
         value_caps.truncate(value_count as usize);
         let x_range = value_range(&value_caps, AXIS_X_USAGE)?;
         let y_range = value_range(&value_caps, AXIS_Y_USAGE)?;
-        let has_contact_identifier = value_caps.iter().any(|cap| {
-            cap.UsagePage == TOUCH_USAGE_PAGE
-                && !cap.IsRange
-                && unsafe { cap.Anonymous.NotRange.Usage == CONTACT_IDENTIFIER_USAGE }
-        });
         Some(TouchDevice {
             preparsed,
             caps,
             value_caps,
             x_range,
             y_range,
-            has_contact_identifier,
         })
     }
 
@@ -392,6 +362,10 @@ mod windows_impl {
         }
     }
 
+    fn axis_in_range(value: u32, range: (i32, i32)) -> bool {
+        value >= range.0.max(0) as u32 && value <= range.1 as u32
+    }
+
     fn normalize_axis(value: u32, range: (i32, i32)) -> f32 {
         let (minimum, maximum) = range;
         if maximum <= minimum {
@@ -401,19 +375,14 @@ mod windows_impl {
             .clamp(0.0, 1.0) as f32
     }
 
-    fn map_axis(value: u32, range: (i32, i32), extent: i32) -> i32 {
-        (normalize_axis(value, range) * (extent.max(1) - 1) as f32).round() as i32
-    }
-
     #[cfg(test)]
     mod tests {
         use super::*;
 
         #[test]
-        fn touch_axis_maps_to_the_primary_screen() {
-            assert_eq!(map_axis(0, (0, 2520), 1920), 0);
-            assert_eq!(map_axis(1260, (0, 2520), 1920), 960);
-            assert_eq!(map_axis(2520, (0, 2520), 1920), 1919);
+        fn invalid_contact_slots_are_rejected_by_axis_range() {
+            assert!(axis_in_range(991, (0, 2520)));
+            assert!(!axis_in_range(4095, (0, 2520)));
         }
 
         #[test]
