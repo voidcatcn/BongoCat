@@ -164,6 +164,7 @@ pub fn spawn(shared: Arc<Shared>) {
         eprintln!("启动全局键鼠监听失败: {error}");
     }
 
+    crate::touch_input::spawn(Arc::clone(&shared));
     crate::typing_stats::spawn(Arc::clone(&shared));
 
     let gamepad = Arc::clone(&shared);

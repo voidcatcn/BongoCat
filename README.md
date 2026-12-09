@@ -47,6 +47,7 @@ No Rust toolchain is required for prebuilt releases.
 - Independent CPU, RAM, and GPU budgets expressed as percentages of currently available resources. Lower budgets produce more conservative adaptive caches, pixel throughput, and frame-time targets.
 - Transparent, borderless, always-on-top window with optional mouse click-through.
 - Touch-screen friendly settings controls and pointer dragging, with enlarged slider hit targets.
+- On Windows, a background Raw Input touch listener follows touches anywhere on the active screen without blocking the app underneath.
 - Hover fade with a configurable delay and smooth transition, restoring opacity after the pointer leaves the cat.
 - Auto-hide after inactivity; keyboard, mouse, or gamepad activity wakes the cat immediately.
 - Movement Mode allows free dragging with the active mouse, pen, or touch pointer, and its position is saved automatically.

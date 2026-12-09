@@ -77,6 +77,9 @@ pub struct Shared {
     mouse_y: AtomicI32,
     mouse_seen: AtomicBool,
     mouse_tracking_enabled: AtomicBool,
+    touch_x_bits: AtomicU32,
+    touch_y_bits: AtomicU32,
+    touch_seen: AtomicBool,
     last_input: AtomicU8,
     gamepad_left_x: AtomicI32,
     gamepad_left_y: AtomicI32,
@@ -124,6 +127,9 @@ impl Shared {
             mouse_y: AtomicI32::new(0),
             mouse_seen: AtomicBool::new(false),
             mouse_tracking_enabled: AtomicBool::new(mouse_tracking_enabled),
+            touch_x_bits: AtomicU32::new(0.0f32.to_bits()),
+            touch_y_bits: AtomicU32::new(0.0f32.to_bits()),
+            touch_seen: AtomicBool::new(false),
             last_input: AtomicU8::new(InputKind::Idle as u8),
             gamepad_left_x: AtomicI32::new(0),
             gamepad_left_y: AtomicI32::new(0),
@@ -441,8 +447,34 @@ impl Shared {
         self.mouse_x.store(x, Ordering::Relaxed);
         self.mouse_y.store(y, Ordering::Relaxed);
         self.mouse_seen.store(true, Ordering::Release);
+        self.touch_seen.store(false, Ordering::Release);
         self.touch_activity();
         self.wake_pet();
+    }
+
+    pub fn set_touch_pointer(&self, x: f32, y: f32) {
+        let x = x.clamp(-1.0, 1.0);
+        let y = y.clamp(-1.0, 1.0);
+        let changed = !self.touch_seen.load(Ordering::Acquire)
+            || self.touch_x_bits.load(Ordering::Relaxed) != x.to_bits()
+            || self.touch_y_bits.load(Ordering::Relaxed) != y.to_bits();
+        if !changed {
+            return;
+        }
+        self.touch_x_bits.store(x.to_bits(), Ordering::Relaxed);
+        self.touch_y_bits.store(y.to_bits(), Ordering::Relaxed);
+        self.touch_seen.store(true, Ordering::Release);
+        self.touch_activity();
+        self.wake_pet();
+    }
+
+    pub fn touch_pointer(&self) -> Option<(f32, f32)> {
+        self.touch_seen.load(Ordering::Acquire).then(|| {
+            (
+                f32::from_bits(self.touch_x_bits.load(Ordering::Relaxed)),
+                f32::from_bits(self.touch_y_bits.load(Ordering::Relaxed)),
+            )
+        })
     }
 
     pub fn mouse_tracking_enabled(&self) -> bool {
@@ -682,6 +714,16 @@ mod tests {
 
         shared.set_gamepad_sticks((0.0, 0.0), (0.0, 0.0));
         assert_eq!(wakes.load(Ordering::Relaxed), after_input);
+    }
+
+    #[test]
+    fn touch_pointer_takes_precedence_until_the_mouse_moves() {
+        let shared = Shared::new(Settings::default());
+        shared.set_touch_pointer(0.25, -0.5);
+        assert_eq!(shared.touch_pointer(), Some((0.25, -0.5)));
+        shared.set_mouse_position(120, 80);
+        assert_eq!(shared.touch_pointer(), None);
+        assert_eq!(shared.mouse_position(), Some((120, 80)));
     }
 
     #[test]

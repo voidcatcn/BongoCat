@@ -17,6 +17,7 @@ mod rig;
 mod safe_io;
 mod shared;
 mod stability;
+mod touch_input;
 mod tray;
 mod typing_stats;
 mod update;

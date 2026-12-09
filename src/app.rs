@@ -379,7 +379,12 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     state.last_time = Some(now);
 
     let mouse_position = state.shared.mouse_position();
-    let mut pointer = glam::Vec2::ZERO;
+    let mut pointer = state
+        .shared
+        .touch_pointer()
+        .map(|(x, y)| glam::Vec2::new(x, y))
+        .unwrap_or(glam::Vec2::ZERO);
+    let touch_pointer = state.shared.touch_pointer().is_some();
     let mut pointer_inside = false;
     if let (Some(window), Some((mouse_x, mouse_y))) = (has_pet_window.as_ref(), mouse_position)
         && let Some(placement) = window.placement()
@@ -392,7 +397,9 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
         let display_bounds = placement
             .display
             .unwrap_or((placement.content_position, placement.content_size));
-        pointer = pointer_from_bounds(mouse_x, mouse_y, display_bounds);
+        if !touch_pointer {
+            pointer = pointer_from_bounds(mouse_x, mouse_y, display_bounds);
+        }
     }
 
     if pointer_inside && state.settings.fade_on_hover && !state.edit_mode {
