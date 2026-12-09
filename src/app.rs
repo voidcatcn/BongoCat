@@ -7,8 +7,8 @@ use std::time::Duration;
 use rune::native_surface::{ByteFrame, ColorInfo, Format, Matrix, Transfer};
 use rune::tok::{self, motion, radius, type_};
 use rune::{
-    Align, CloseResponse, Cursor, Cx, Drag, El, NativeSurface, Phase, SurfaceFit, TextStyle, Tx,
-    col, el, row, spacer, text,
+    Align, CloseResponse, Cursor, Cx, Drag, El, NativeSurface, Phase, PointerEvent, SurfaceFit,
+    TextStyle, Tx, col, el, row, spacer, text,
 };
 
 use crate::autostart;
@@ -59,6 +59,7 @@ pub struct PetWindow {
     last_time: Option<f64>,
     revision: u64,
     drag_origin: Option<(i32, i32)>,
+    drag_pointer_origin: Option<(i32, i32)>,
     debug_paws: Option<(f32, f32)>,
     debug_keyboard_paws: Option<(f32, f32)>,
     debug_wave: Option<f32>,
@@ -181,6 +182,15 @@ fn pointer_from_bounds(mouse_x: i32, mouse_y: i32, bounds: ((i32, i32), (u32, u3
     )
 }
 
+fn window_point_to_screen(
+    window_position: (i32, i32),
+    x: f32,
+    y: f32,
+    display_scale: f32,
+) -> (i32, i32) {
+    dragged_position(window_position, x, y, display_scale)
+}
+
 fn dragged_position(origin: (i32, i32), dx: f32, dy: f32, display_scale: f32) -> (i32, i32) {
     let scale = if display_scale.is_finite() {
         display_scale.clamp(0.5, 4.0)
@@ -232,6 +242,7 @@ impl PetWindow {
             last_time: None,
             revision: 0,
             drag_origin: None,
+            drag_pointer_origin: None,
             debug_paws: None,
             debug_keyboard_paws: None,
             debug_wave: None,
@@ -257,7 +268,12 @@ fn pet_view(state: &PetWindow, cx: &mut Cx<PetWindow>) -> El {
         .h_full()
         .native_surface(&state.surface, SurfaceFit::Fill);
 
-    let mut root = col().key("pet-root").w_full().h_full().child(surface);
+    let mut root = col()
+        .key("pet-root")
+        .w_full()
+        .h_full()
+        .on_pointer_move_local(pet_pointer_move)
+        .child(surface);
 
     if state.edit_mode {
         let accent = tok::accent(2, cx.system_dark());
@@ -568,6 +584,22 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     ui_changed
 }
 
+fn pet_pointer_move(state: &mut PetWindow, pointer: PointerEvent, tx: &mut Tx) {
+    let Some(window) = state.shared.pet_window() else {
+        return;
+    };
+    let Some(placement) = window.placement() else {
+        return;
+    };
+    let position = window_point_to_screen(
+        placement.content_position,
+        pointer.window_x,
+        pointer.window_y,
+        tx.scale(),
+    );
+    state.shared.set_mouse_position(position.0, position.1);
+}
+
 fn pet_drag(state: &mut PetWindow, drag: &mut Drag, tx: &mut Tx) {
     if !state.edit_mode {
         return;
@@ -578,13 +610,24 @@ fn pet_drag(state: &mut PetWindow, drag: &mut Drag, tx: &mut Tx) {
 
     match drag.phase {
         Phase::Down => {
-            state.drag_origin = window.placement().map(|placement| placement.position);
+            let Some(placement) = window.placement() else {
+                return;
+            };
+            state.drag_origin = Some(placement.position);
+            let pointer =
+                window_point_to_screen(placement.content_position, drag.x, drag.y, tx.scale());
+            state.drag_pointer_origin = Some(pointer);
+            state.shared.set_mouse_position(pointer.0, pointer.1);
         }
         Phase::Move => {
             if let Some(origin) = state.drag_origin {
                 let position = dragged_position(origin, drag.dx, drag.dy, tx.scale());
                 window.set_position(position);
                 state.settings.position = Some(position);
+            }
+            if let Some(pointer_origin) = state.drag_pointer_origin {
+                let pointer = dragged_position(pointer_origin, drag.dx, drag.dy, tx.scale());
+                state.shared.set_mouse_position(pointer.0, pointer.1);
             }
         }
         Phase::Up => {
@@ -598,6 +641,7 @@ fn pet_drag(state: &mut PetWindow, drag: &mut Drag, tx: &mut Tx) {
             };
             window.set_position(position);
             state.drag_origin = None;
+            state.drag_pointer_origin = None;
             state.settings.position = Some(position);
             state.shared.replace_settings(state.settings.clone());
             persist_shared(&state.shared);
@@ -2631,6 +2675,14 @@ mod tests {
         let bottom_left = pointer_from_bounds(0, 1080, bounds);
         assert!((bottom_left.x + 1.0).abs() < 1e-6);
         assert!((bottom_left.y + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn touch_pointer_converts_window_points_to_screen_space() {
+        assert_eq!(
+            window_point_to_screen((100, 120), 32.0, 20.0, 1.5),
+            (148, 150)
+        );
     }
 
     #[test]
