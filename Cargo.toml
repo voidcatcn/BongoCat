@@ -25,6 +25,7 @@ rune = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ureq = { version = "2.12", features = ["json"] }
+zip = { version = "2.6", default-features = false, features = ["deflate"] }
 sys-locale = "0.3"
 zeroize = "1.9"
 
@@ -35,14 +36,14 @@ panic = "abort"
 strip = "symbols"
 
 [patch.crates-io]
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
-naga = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
-parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
-winit = { git = "https://github.com/anomalyco/rune.git", rev = "79a187d0e481d638f6a61864063f94492e02ff04" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
+naga = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
+parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
+winit = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Devices_HumanInterfaceDevice", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_Accessibility", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging"] }

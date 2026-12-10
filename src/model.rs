@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::rig::Rig;
 
-const MAX_MODEL_TEXTURES: usize = 64;
+const MAX_MODEL_TEXTURES: usize = 256;
 
 pub struct InpModel {
     pub model: Model,

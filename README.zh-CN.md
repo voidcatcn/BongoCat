@@ -62,7 +62,7 @@
 - 支持从上一代 BongoCat 自动或手动迁移设置、位置、翻转状态和当前模型。
 - 启动时自动检查更新；中国系统区域可优先使用 `gh.meali.top` 元数据镜像，失败自动回退 GitHub 直连。下载和发布链接会基于通过校验的版本号重新构造为官方 GitHub 地址。
 - 应用、窗口与托盘图标由现有 Inox2D 模型渲染为挥手姿态，不使用手绘图标。
-- 支持导入自定义 `.inp`，以及上一代 Live2D `.moc3` / `.model3.json` 模型包。
+- 支持导入自定义 `.inp`、上一代 Live2D `.moc3` / `.model3.json` 模型包，以及完整的上一代 BongoCat ZIP 皮肤包。
 - 导入上一代模型时，会一并复制 `resources/left-keys`、`resources/right-keys` 按键图层。
 
 设置页布局保持简洁，颜色自动跟随系统浅色 / 深色主题：
@@ -150,6 +150,7 @@ New-Item -ItemType File -Name portable
 - Inochi2D `.inp`
 - Live2D `.moc3`
 - Live2D `.model3.json`
+- 完整的上一代 BongoCat `.zip` 皮肤包，自动选择 Standard 模型
 
 `.moc3` / `.model3.json` 会在后台转换为 Inox2D 模型。请在完整模型包中选择 `.moc3` 或 `.model3.json`；纹理、`cdi3.json`、`physics3.json` 等 sidecar 文件需要保留在原目录。
 

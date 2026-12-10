@@ -1,4 +1,6 @@
 use std::fs;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -6,6 +8,7 @@ use mint_core::inp::write_inp_ext;
 use mint_core::moc3::Moc3;
 use mint_core::model::Model;
 use serde_json::{Value, json};
+use zip::ZipArchive;
 
 use crate::safe_io::{self, MAX_MANIFEST_BYTES, MAX_MODEL_BYTES, MAX_PNG_BYTES};
 
@@ -14,6 +17,9 @@ const MAX_TEXTURE_PIXELS: u64 = 16 * 1024 * 1024;
 const MAX_KEY_IMAGES: usize = 256;
 const MAX_KEY_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_KEY_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES: usize = 4096;
+const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_ARCHIVE_FILE_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Debug)]
 pub struct ImportResult {
@@ -28,13 +34,31 @@ pub fn import_model(source: &Path, destination: &Path) -> Result<ImportResult> {
         .and_then(|extension| extension.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    if extension == "zip" {
+        return import_legacy_zip(source, destination);
+    }
+    import_model_file(source, destination, None)
+}
 
-    let name = source
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .unwrap_or("Custom Model")
-        .trim_end_matches(".model3")
-        .to_owned();
+fn import_model_file(
+    source: &Path,
+    destination: &Path,
+    name_override: Option<String>,
+) -> Result<ImportResult> {
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    let name = name_override.unwrap_or_else(|| {
+        source
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or("Custom Model")
+            .trim_end_matches(".model3")
+            .to_owned()
+    });
 
     let staging = create_staging_directory(destination)?;
     let result = (|| -> Result<()> {
@@ -53,7 +77,7 @@ pub fn import_model(source: &Path, destination: &Path) -> Result<ImportResult> {
                 let moc = moc_from_manifest(manifest)?;
                 convert_with_manifest(&moc, manifest, &name)?
             }
-            _ => bail!("不支持的模型格式：请选择 .moc3、.model3.json 或 .inp"),
+            _ => bail!("不支持的模型格式：请选择 .zip、.moc3、.model3.json 或 .inp"),
         };
 
         fs::write(staging.join("custom.inp"), inp).context("写入自定义 Inox2D 模型失败")?;
@@ -81,6 +105,129 @@ pub fn import_model(source: &Path, destination: &Path) -> Result<ImportResult> {
         name,
         inp_path: destination.join("custom.inp"),
     })
+}
+
+fn import_legacy_zip(source: &Path, destination: &Path) -> Result<ImportResult> {
+    let extraction = create_archive_extraction_directory(destination)?;
+    let result = (|| -> Result<ImportResult> {
+        let manifest = extract_legacy_zip_model(source, &extraction)?;
+        let name = source
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or("Custom Model")
+            .to_owned();
+        import_model_file(&manifest, destination, Some(name))
+    })();
+    remove_path(&extraction).ok();
+    result
+}
+
+fn create_archive_extraction_directory(destination: &Path) -> Result<PathBuf> {
+    let extraction = destination.join(format!(
+        ".zip-import-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    ));
+    fs::create_dir(&extraction)
+        .with_context(|| format!("创建 ZIP 导入临时目录失败：{}", extraction.display()))?;
+    Ok(extraction)
+}
+
+fn extract_legacy_zip_model(source: &Path, extraction: &Path) -> Result<PathBuf> {
+    let file =
+        File::open(source).with_context(|| format!("打开 ZIP 模型包失败：{}", source.display()))?;
+    let mut archive = ZipArchive::new(file)
+        .with_context(|| format!("解析 ZIP 模型包失败：{}", source.display()))?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        bail!("ZIP 模型包文件数量超过上限（最大 {MAX_ARCHIVE_ENTRIES} 个）");
+    }
+    let names = archive
+        .file_names()
+        .map(ToOwned::to_owned)
+        .collect::<Vec<_>>();
+    let manifest_name = select_legacy_zip_manifest(&names)
+        .ok_or_else(|| anyhow!("ZIP 中没有找到 Live2D .model3.json 模型"))?;
+    let manifest_directory = manifest_name
+        .rsplit_once('/')
+        .map_or("", |(directory, _)| directory);
+    let directory_prefix = format!("{}/", manifest_directory.trim_end_matches('/'));
+    let mut total_bytes = 0u64;
+
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .with_context(|| format!("读取 ZIP 条目失败：索引 {index}"))?;
+        let Some(relative) = entry.enclosed_name() else {
+            bail!("ZIP 包含不安全的文件路径：{}", entry.name());
+        };
+        let normalized = relative.to_string_lossy().replace('\\', "/");
+        let inside_model = normalized == manifest_name
+            || (manifest_directory.is_empty() || normalized.starts_with(&directory_prefix));
+        if !inside_model {
+            continue;
+        }
+        if entry.is_dir() {
+            fs::create_dir_all(extraction.join(&relative))?;
+            continue;
+        }
+        let size = entry.size();
+        if size > MAX_ARCHIVE_FILE_BYTES {
+            bail!("ZIP 内单个文件超过大小上限：{}", entry.name());
+        }
+        total_bytes = total_bytes.saturating_add(size);
+        if total_bytes > MAX_ARCHIVE_BYTES {
+            bail!("ZIP 解压后总大小超过上限（最大 512 MiB）");
+        }
+        let target = extraction.join(&relative);
+        if !target.starts_with(extraction) {
+            bail!("ZIP 文件路径越出临时目录：{}", entry.name());
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut bytes = Vec::with_capacity(size.min(MAX_ARCHIVE_FILE_BYTES) as usize);
+        entry
+            .by_ref()
+            .take(MAX_ARCHIVE_FILE_BYTES.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .with_context(|| format!("解压 ZIP 文件失败：{}", entry.name()))?;
+        if bytes.len() as u64 > MAX_ARCHIVE_FILE_BYTES {
+            bail!("ZIP 内单个文件超过大小上限：{}", entry.name());
+        }
+        fs::write(&target, bytes)
+            .with_context(|| format!("写入 ZIP 解压文件失败：{}", target.display()))?;
+    }
+
+    let manifest = extraction.join(manifest_name.replace('\\', "/"));
+    if !manifest.is_file() {
+        bail!("ZIP 中未能解压出模型清单");
+    }
+    Ok(manifest)
+}
+
+fn select_legacy_zip_manifest(names: &[String]) -> Option<String> {
+    let normalized = names
+        .iter()
+        .filter(|name| name.to_ascii_lowercase().ends_with(".model3.json"))
+        .map(|name| {
+            (
+                name.replace('\\', "/"),
+                name.to_ascii_lowercase().replace('\\', "/"),
+            )
+        })
+        .collect::<Vec<_>>();
+    normalized
+        .iter()
+        .find(|(_, lower)| lower.contains("/img/standard/cat_model/"))
+        .or_else(|| {
+            normalized
+                .iter()
+                .find(|(_, lower)| lower.contains("/img/standard/"))
+        })
+        .or_else(|| normalized.first())
+        .map(|(original, _)| original.clone())
 }
 
 fn create_staging_directory(destination: &Path) -> Result<PathBuf> {
@@ -520,6 +667,35 @@ mod tests {
         std::fs::write(&manifest, r#"{"FileReferences":{"Moc":"../outside.moc3"}}"#).unwrap();
 
         assert!(moc_from_manifest(&manifest).is_err());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn legacy_zip_prefers_the_standard_live2d_model() {
+        let names = vec![
+            "skin/img/keyboard/cat_model/keyboard.model3.json".to_owned(),
+            "skin/img/standard/cat_model/cat.model3.json".to_owned(),
+            "skin/img/gamepad/cat_model/cat.model3.json".to_owned(),
+        ];
+        assert_eq!(
+            select_legacy_zip_manifest(&names).as_deref(),
+            Some("skin/img/standard/cat_model/cat.model3.json")
+        );
+    }
+
+    #[test]
+    fn external_legacy_zip_package_can_be_imported() {
+        let Ok(archive) = std::env::var("BONGO_TEST_LEGACY_ZIP") else {
+            return;
+        };
+        let root = temp_root("legacy-zip");
+        let destination = root.join("models");
+        let imported = import_model(Path::new(&archive), &destination)
+            .expect("legacy BongoCat ZIP package should import");
+        assert!(!imported.name.is_empty());
+        let data = std::fs::read(&imported.inp_path).unwrap();
+        let model = crate::model::load_inp(&data).expect("converted model should parse");
+        assert!(model.canvas.x > 0.0 && model.canvas.y > 0.0);
         std::fs::remove_dir_all(root).ok();
     }
 

@@ -28,7 +28,7 @@ use crate::shared::{InputKind, KeyOverlay, KeySide};
 const MAX_KEY_IMAGES: usize = 256;
 const MAX_KEY_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_KEY_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
-const MAX_MODEL_TEXTURES: usize = 64;
+const MAX_MODEL_TEXTURES: usize = 256;
 const MAX_MODEL_TEXTURE_PIXELS: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

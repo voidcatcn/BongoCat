@@ -26,7 +26,7 @@ dependencies = [
 [[package]]
 name = "accesskit_atspi_common"
 version = "0.21.1"
-source = "git+https://github.com/anomalyco/rune.git?rev=79a187d0e481d638f6a61864063f94492e02ff04#79a187d0e481d638f6a61864063f94492e02ff04"
+source = "git+https://github.com/anomalyco/rune.git?rev=5bcecda428a006524685a634b95136580f771975#5bcecda428a006524685a634b95136580f771975"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -49,7 +49,7 @@ dependencies = [
 [[package]]
 name = "accesskit_macos"
 version = "0.27.2"
-source = "git+https://github.com/anomalyco/rune.git?rev=79a187d0e481d638f6a61864063f94492e02ff04#79a187d0e481d638f6a61864063f94492e02ff04"
+source = "git+https://github.com/anomalyco/rune.git?rev=5bcecda428a006524685a634b95136580f771975#5bcecda428a006524685a634b95136580f771975"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -80,7 +80,7 @@ dependencies = [
 [[package]]
 name = "accesskit_windows"
 version = "0.35.2"
-source = "git+https://github.com/anomalyco/rune.git?rev=79a187d0e481d638f6a61864063f94492e02ff04#79a187d0e481d638f6a61864063f94492e02ff04"
+source = "git+https://github.com/anomalyco/rune.git?rev=5bcecda428a006524685a634b95136580f771975#5bcecda428a006524685a634b95136580f771975"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -523,6 +523,7 @@ dependencies = [
  "windows-registry 0.101.0",
  "winresource",
  "zeroize",
+ "zip 2.6.1",
 ]
 
 [[package]]
@@ -1955,7 +1956,7 @@ dependencies = [
 [[package]]
 name = "naga"
 version = "30.0.1"
-source = "git+https://github.com/anomalyco/rune.git?rev=79a187d0e481d638f6a61864063f94492e02ff04#79a187d0e481d638f6a61864063f94492e02ff04"
+source = "git+https://github.com/anomalyco/rune.git?rev=5bcecda428a006524685a634b95136580f771975#5bcecda428a006524685a634b95136580f771975"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -2721,7 +2722,7 @@ checksum = "9c4482d912d7671a7cd2089794f90ef3bb5f5f8c738230fb0fcd50fa020f0ed3"
 [[package]]
 name = "parley_engine"
 version = "0.12.0"
-source = "git+https://github.com/anomalyco/rune.git?rev=79a187d0e481d638f6a61864063f94492e02ff04#79a187d0e481d638f6a61864063f94492e02ff04"
+source = "git+https://github.com/anomalyco/rune.git?rev=5bcecda428a006524685a634b95136580f771975#5bcecda428a006524685a634b95136580f771975"
 dependencies = [
  "fontique",
  "harfrust",
@@ -3527,7 +3528,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "sctk-adwaita"
 version = "0.10.1"
-source = "git+https://github.com/anomalyco/rune.git?rev=79a187d0e481d638f6a61864063f94492e02ff04#79a187d0e481d638f6a61864063f94492e02ff04"
+source = "git+https://github.com/anomalyco/rune.git?rev=5bcecda428a006524685a634b95136580f771975#5bcecda428a006524685a634b95136580f771975"
 dependencies = [
  "log",
  "smithay-client-toolkit",
@@ -4482,7 +4483,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.1"
-source = "git+https://github.com/anomalyco/rune.git?rev=79a187d0e481d638f6a61864063f94492e02ff04#79a187d0e481d638f6a61864063f94492e02ff04"
+source = "git+https://github.com/anomalyco/rune.git?rev=5bcecda428a006524685a634b95136580f771975#5bcecda428a006524685a634b95136580f771975"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -4907,7 +4908,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "git+https://github.com/anomalyco/rune.git?rev=79a187d0e481d638f6a61864063f94492e02ff04#79a187d0e481d638f6a61864063f94492e02ff04"
+source = "git+https://github.com/anomalyco/rune.git?rev=5bcecda428a006524685a634b95136580f771975#5bcecda428a006524685a634b95136580f771975"
 dependencies = [
  "ahash",
  "android-activity",

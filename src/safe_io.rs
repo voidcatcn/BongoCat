@@ -9,7 +9,7 @@ pub const MAX_MODEL_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_PNG_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_PNG_DIMENSION: u32 = 8192;
-pub const MAX_PNG_PIXELS: u64 = 8 * 1024 * 1024;
+pub const MAX_PNG_PIXELS: u64 = 16 * 1024 * 1024;
 const MAX_PNG_ALLOC_BYTES: u64 = 128 * 1024 * 1024;
 
 pub fn read_limited(path: &Path, limit: u64, label: &str) -> Result<Vec<u8>> {

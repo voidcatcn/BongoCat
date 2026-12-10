@@ -62,7 +62,7 @@ No Rust toolchain is required for prebuilt releases.
 - Automatic or manual migration of settings, position, flip state, and the active model from the previous BongoCat version.
 - Update checks on startup; systems in China may use the `gh.meali.top` metadata mirror first and fall back to GitHub directly on failure. Release and download URLs are reconstructed from the validated version tag against the official GitHub repository.
 - App, window, and tray icons are rendered from the existing Inox2D model in a waving pose rather than hand-drawn artwork.
-- Imports custom `.inp` models as well as legacy Live2D `.moc3` / `.model3.json` model packages.
+- Imports custom `.inp` models, legacy Live2D `.moc3` / `.model3.json` packages, and complete legacy BongoCat ZIP skin packages.
 - Importing a legacy model also copies its `resources/left-keys` and `resources/right-keys` key layers.
 
 The settings layout stays minimal and follows the system light/dark theme automatically:
@@ -150,6 +150,7 @@ Click **Import Model** in the settings page. Supported formats:
 - Inochi2D `.inp`
 - Live2D `.moc3`
 - Live2D `.model3.json`
+- Complete legacy BongoCat `.zip` skin packages; the Standard model is selected automatically
 
 `.moc3` / `.model3.json` files are converted to Inox2D models in the background. Select the `.moc3` or `.model3.json` file from a complete model package; textures, `cdi3.json`, `physics3.json`, and other sidecar files must remain in their original directory.
 

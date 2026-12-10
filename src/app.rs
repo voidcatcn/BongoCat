@@ -1075,7 +1075,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
             .settings
             .custom_model_name
             .clone()
-            .unwrap_or_else(|| "支持 .moc3 / .model3.json / .inp".to_owned())
+            .unwrap_or_else(|| "支持 .zip / .moc3 / .model3.json / .inp".to_owned())
     });
     let model_card = card(theme)
         .key("model-card")
@@ -2209,7 +2209,10 @@ fn start_import(state: &mut SettingsWindowState, _tx: &mut Tx) {
     }
     let Some(path) = rfd::FileDialog::new()
         .set_title("导入 BongoCat / Live2D 模型")
-        .add_filter("支持的模型", &["moc3", "json", "inp"])
+        .add_filter(
+            "支持的模型 / Supported Models",
+            &["zip", "moc3", "json", "inp"],
+        )
         .pick_file()
     else {
         return;
