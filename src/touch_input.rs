@@ -404,7 +404,3 @@ pub fn spawn(shared: Arc<Shared>) {
 
 #[cfg(not(target_os = "windows"))]
 pub fn spawn(_shared: Arc<Shared>) {}
-
-#[cfg(not(target_os = "windows"))]
-#[allow(dead_code)]
-fn keep_imports_for_non_windows(_: InputKind, _: Shared) {}
