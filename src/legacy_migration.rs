@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::config::{MAX_SCALE, MIN_SCALE, ModelChoice, Settings, models_dir};
+use crate::i18n::{Lang, tr};
 use crate::importer;
 
 const LEGACY_SETTINGS_FORMAT: &str = "bongocat/settings";
@@ -29,13 +30,27 @@ pub struct MigrationResult {
 }
 
 impl MigrationResult {
-    pub fn summary(&self) -> String {
-        let mut summary = format!("已从上一代迁移：{}", self.source.display());
+    pub fn summary(&self, lang: Lang) -> String {
+        let mut summary = match lang {
+            Lang::Chinese => format!("已从上一代迁移：{}", self.source.display()),
+            Lang::English => format!(
+                "Migrated from the previous BongoCat: {}",
+                self.source.display()
+            ),
+        };
         if let Some(model) = &self.imported_model {
-            summary.push_str(&format!("；已导入模型 {model}"));
+            summary.push_str(&match lang {
+                Lang::Chinese => format!("；已导入模型 {model}"),
+                Lang::English => format!("; imported model {model}"),
+            });
         }
         if !self.notes.is_empty() {
-            summary.push_str(&format!("；{}", self.notes.join("；")));
+            let separator = match lang {
+                Lang::Chinese => "；",
+                Lang::English => "; ",
+            };
+            summary.push_str(separator);
+            summary.push_str(&self.notes.join(separator));
         }
         summary
     }
@@ -137,7 +152,11 @@ pub fn detect() -> Option<LegacySource> {
         .into_iter()
         .find_map(|root| LegacySource::load(&root))
 }
-pub fn migrate(mut settings: Settings, source: &LegacySource) -> Result<MigrationResult> {
+pub fn migrate(
+    mut settings: Settings,
+    source: &LegacySource,
+    lang: Lang,
+) -> Result<MigrationResult> {
     let legacy = &source.settings;
     settings.mirror = legacy.rendering.model_mirrored;
     settings.flip_vertical = legacy.rendering.model_flipped_vertically;
@@ -156,17 +175,38 @@ pub fn migrate(mut settings: Settings, source: &LegacySource) -> Result<Migratio
     let mut notes = Vec::new();
     if legacy.window.random_expression || legacy.window.random_motion || legacy.window.random_audio
     {
-        notes.push("随机表情、动作和音频暂未迁移".to_owned());
+        notes.push(
+            tr(
+                lang,
+                "随机表情、动作和音频暂未迁移",
+                "Random expressions, motions, and audio were not migrated",
+            )
+            .to_owned(),
+        );
     }
 
     if legacy.window.click_through == Some(false) {
-        notes.push("上一代非穿透交互模式未迁移，新版仍由移动模式控制穿透".to_owned());
+        notes.push(tr(lang, "上一代非穿透交互模式未迁移，新版仍由移动模式控制穿透", "The previous non-click-through interaction mode was not migrated; movement mode still controls click-through").to_owned());
     }
     if legacy.application.launch_at_login_as_admin == Some(true) {
-        notes.push("管理员自启改为当前用户自启".to_owned());
+        notes.push(
+            tr(
+                lang,
+                "管理员自启改为当前用户自启",
+                "Administrator startup was changed to current-user startup",
+            )
+            .to_owned(),
+        );
     }
     if !legacy.model_overrides.is_empty() || !legacy.behavior_overrides.is_empty() {
-        notes.push("模型封面与行为覆盖需在新版重新设置".to_owned());
+        notes.push(
+            tr(
+                lang,
+                "模型封面与行为覆盖需在新版重新设置",
+                "Model covers and behavior overrides must be set again in the new version",
+            )
+            .to_owned(),
+        );
     }
     let mut imported_model = None;
     if let Some(session) = &source.session {
@@ -187,14 +227,25 @@ pub fn migrate(mut settings: Settings, source: &LegacySource) -> Result<Migratio
                         imported_model = Some(model_id.to_owned());
                     }
                     Err(error) => {
-                        notes.push(format!("当前自定义模型未能迁移：{error}"));
+                        notes.push(if lang == Lang::Chinese {
+                            format!("当前自定义模型未能迁移：{error}")
+                        } else {
+                            format!("The current custom model could not be migrated: {error}")
+                        });
                         settings.model_choice = ModelChoice::Auto;
                     }
                 },
             }
         }
         if !session.additional_model_ids.is_empty() {
-            notes.push("其他模型库条目需在设置页手动导入".to_owned());
+            notes.push(
+                tr(
+                    lang,
+                    "其他模型库条目需在设置页手动导入",
+                    "Other model-library entries must be imported manually from Settings",
+                )
+                .to_owned(),
+            );
         }
     }
 
@@ -374,7 +425,7 @@ mod tests {
         std::fs::write(root.join("state/session.json"), session_fixture()).unwrap();
 
         let source = LegacySource::load(&root).expect("legacy source");
-        let migrated = migrate(Settings::default(), &source).expect("migration");
+        let migrated = migrate(Settings::default(), &source, Lang::Chinese).expect("migration");
         assert!(migrated.settings.mirror);
         assert!(migrated.settings.flip_vertical);
         assert!(migrated.settings.mirror_pointer_x);
@@ -407,8 +458,9 @@ mod tests {
         std::fs::create_dir_all(root.join("config")).unwrap();
         std::fs::write(root.join("config/settings.json"), legacy_fixture()).unwrap();
         let source = LegacySource::load(&root).expect("legacy source");
-        let first = migrate(Settings::default(), &source).expect("first migration");
-        let second = migrate(first.settings.clone(), &source).expect("second migration");
+        let first = migrate(Settings::default(), &source, Lang::Chinese).expect("first migration");
+        let second =
+            migrate(first.settings.clone(), &source, Lang::Chinese).expect("second migration");
         assert_eq!(
             serde_json::to_value(&first.settings).unwrap(),
             serde_json::to_value(&second.settings).unwrap()

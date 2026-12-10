@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Language;
+
 const DEFAULT_HOVER_OPACITY: f32 = 0.14;
 const DEFAULT_FADE_MS: u32 = 360;
 const DEFAULT_IDLE_HIDE_DELAY_MS: u32 = 60_000;
@@ -63,6 +65,7 @@ pub struct Settings {
     pub auto_check_updates: bool,
     pub typing_characters: u64,
     pub typing_stats_enabled: bool,
+    pub language: Language,
     pub legacy_migration_version: u32,
 }
 
@@ -100,6 +103,7 @@ impl Default for Settings {
             auto_check_updates: true,
             typing_characters: 0,
             typing_stats_enabled: false,
+            language: Language::Auto,
             legacy_migration_version: 0,
         }
     }
@@ -339,5 +343,6 @@ mod tests {
         assert_eq!(settings.cpu_budget_percent, DEFAULT_RESOURCE_BUDGET);
         assert_eq!(settings.ram_budget_percent, DEFAULT_RESOURCE_BUDGET);
         assert_eq!(settings.gpu_budget_percent, DEFAULT_RESOURCE_BUDGET);
+        assert_eq!(settings.language, Language::Auto);
     }
 }

@@ -5,6 +5,7 @@ mod app;
 mod autostart;
 mod cache_policy;
 mod config;
+mod i18n;
 mod icon;
 mod importer;
 mod input;
@@ -46,7 +47,7 @@ fn main() {
         && !had_settings
         && let Some(source) = legacy_migration::detect()
     {
-        match legacy_migration::migrate(settings.clone(), &source) {
+        match legacy_migration::migrate(settings.clone(), &source, settings.language.resolve()) {
             Ok(result) => {
                 settings = result.settings;
                 if let Err(error) = settings.save() {

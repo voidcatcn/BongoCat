@@ -6,6 +6,7 @@ use std::time::Instant;
 use rune::WindowHandle;
 
 use crate::config::Settings;
+use crate::i18n::{Lang, tr};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
@@ -27,12 +28,12 @@ impl InputKind {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self, lang: Lang) -> &'static str {
         match self {
-            Self::Keyboard => "键盘",
-            Self::Pointer => "鼠标",
-            Self::Gamepad => "手柄",
-            Self::Idle => "待机",
+            Self::Keyboard => tr(lang, "键盘", "Keyboard"),
+            Self::Pointer => tr(lang, "鼠标", "Mouse"),
+            Self::Gamepad => tr(lang, "手柄", "Gamepad"),
+            Self::Idle => tr(lang, "待机", "Idle"),
         }
     }
 }

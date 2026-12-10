@@ -17,6 +17,7 @@ use crate::config::{
     MAX_FPS, MAX_RENDER_QUALITY, MAX_RESOURCE_BUDGET, MAX_SCALE, MIN_FPS, MIN_RENDER_QUALITY,
     MIN_RESOURCE_BUDGET, MIN_SCALE, ModelChoice, Settings, models_dir,
 };
+use crate::i18n::{Lang, Language, tr};
 use crate::importer;
 use crate::render::{CatRenderer, SceneKind, VisualState};
 use crate::shared::{InputKind, KeyOverlay, Shared};
@@ -208,6 +209,10 @@ fn visual_key(value: f32) -> i32 {
 }
 
 impl PetWindow {
+    fn lang(&self) -> Lang {
+        self.settings.language.resolve()
+    }
+
     pub fn new(shared: Arc<Shared>) -> anyhow::Result<Self> {
         let settings = shared.settings();
         let surface = NativeSurface::new();
@@ -262,6 +267,7 @@ fn pet_panic_init() -> PetWindow {
 
 fn pet_view(state: &PetWindow, cx: &mut Cx<PetWindow>) -> El {
     let theme = tok::theme(cx.system_dark());
+    let lang = state.lang();
     let surface = el()
         .key("pet-surface")
         .w_full()
@@ -293,9 +299,13 @@ fn pet_view(state: &PetWindow, cx: &mut Cx<PetWindow>) -> El {
                     .fill(theme.card)
                     .border(1.0, theme.card_border)
                     .shadow(0.0, 8.0, theme.shadow_soft)
-                    .child(text("拖动猫咪").font(type_::LABEL).color(theme.text))
                     .child(
-                        text("移动模式已开启")
+                        text(tr(lang, "拖动猫咪", "Drag Cat"))
+                            .font(type_::LABEL)
+                            .color(theme.text),
+                    )
+                    .child(
+                        text(tr(lang, "移动模式已开启", "Movement Mode On"))
                             .font(type_::LABEL)
                             .color(theme.text_secondary),
                     ),
@@ -708,33 +718,57 @@ impl SettingsSection {
         }
     }
 
-    fn label(self) -> &'static str {
+    fn label(self, lang: Lang) -> &'static str {
         match self {
-            Self::Appearance => "外观与模型",
-            Self::Behavior => "交互行为",
-            Self::Input => "输入设备",
-            Self::System => "系统维护",
+            Self::Appearance => tr(lang, "外观与模型", "Appearance & Models"),
+            Self::Behavior => tr(lang, "交互行为", "Behavior"),
+            Self::Input => tr(lang, "输入设备", "Input Devices"),
+            Self::System => tr(lang, "系统维护", "System"),
         }
     }
 
-    fn description(self) -> &'static str {
+    fn description(self, lang: Lang) -> &'static str {
         match self {
-            Self::Appearance => "选择桌宠模型，调整显示尺寸、透明度与渲染性能。",
-            Self::Behavior => "设置移动、置顶、鼠标淡出和待机隐藏方式。",
-            Self::Input => "分别控制键盘、鼠标和手柄反馈。",
-            Self::System => "管理开机启动、更新、旧版迁移与配置文件。",
+            Self::Appearance => tr(
+                lang,
+                "选择桌宠模型，调整显示尺寸、透明度与渲染性能。",
+                "Choose models and tune size, opacity, and rendering performance.",
+            ),
+            Self::Behavior => tr(
+                lang,
+                "设置移动、置顶、鼠标淡出和待机隐藏方式。",
+                "Configure movement, topmost mode, hover fade, and idle hiding.",
+            ),
+            Self::Input => tr(
+                lang,
+                "分别控制键盘、鼠标和手柄反馈。",
+                "Control keyboard, mouse, and gamepad feedback independently.",
+            ),
+            Self::System => tr(
+                lang,
+                "管理开机启动、更新、旧版迁移与配置文件。",
+                "Manage startup, updates, legacy migration, and configuration files.",
+            ),
         }
     }
 }
 
 impl UpdateStatus {
-    fn label(&self) -> String {
+    fn label(&self, lang: Lang) -> String {
         match self {
-            Self::Idle => "尚未检查更新".to_owned(),
-            Self::Checking => "正在检查更新…".to_owned(),
-            Self::UpToDate => "当前已是最新版本".to_owned(),
-            Self::Available => "发现新版本，可下载更新".to_owned(),
-            Self::Error(error) => format!("检查更新失败：{error}"),
+            Self::Idle => tr(lang, "尚未检查更新", "Update not checked yet").to_owned(),
+            Self::Checking => tr(lang, "正在检查更新…", "Checking for updates…").to_owned(),
+            Self::UpToDate => tr(lang, "当前已是最新版本", "You are up to date").to_owned(),
+            Self::Available => {
+                tr(lang, "发现新版本，可下载更新", "A new version is available").to_owned()
+            }
+            Self::Error(error) => {
+                if lang == Lang::Chinese {
+                    format!("检查更新失败：{error}")
+                } else {
+                    format!("Update check failed: {error}")
+                }
+            }
         }
     }
 }
@@ -758,6 +792,10 @@ pub struct SettingsWindow {
 }
 
 impl SettingsWindow {
+    fn lang(&self) -> Lang {
+        self.settings.language.resolve()
+    }
+
     pub fn new(shared: Arc<Shared>) -> Self {
         let settings = shared.settings();
         let status = shared.last_input();
@@ -801,7 +839,11 @@ impl SettingsWindow {
             });
         if let Err(error) = spawn {
             self.update_receiver = None;
-            self.update_status = UpdateStatus::Error(format!("无法启动更新检查线程：{error}"));
+            self.update_status = UpdateStatus::Error(if self.lang() == Lang::Chinese {
+                format!("无法启动更新检查线程：{error}")
+            } else {
+                format!("Unable to start the update-check thread: {error}")
+            });
         }
     }
 }
@@ -823,6 +865,7 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
     let dark = cx.system_dark();
     let theme = tok::theme(dark);
     let accent = tok::accent(2, dark);
+    let lang = state.lang();
     let page = match state.section {
         SettingsSection::Appearance => appearance_page(state, theme, accent),
         SettingsSection::Behavior => behavior_page(state, theme, accent),
@@ -859,12 +902,12 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
                                 .w_full()
                                 .gap(2.0)
                                 .child(
-                                    text(state.section.label())
+                                    text(state.section.label(lang))
                                         .font(APP_TITLE)
                                         .color(theme.text),
                                 )
                                 .child(
-                                    text(state.section.description())
+                                    text(state.section.description(lang))
                                         .w_full()
                                         .wrap()
                                         .font(type_::LABEL)
@@ -893,7 +936,7 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
                 .child(
                     action_button(
                         "hide-settings",
-                        "完成",
+                        tr(lang, "完成", "Done"),
                         true,
                         theme,
                         accent,
@@ -906,7 +949,7 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
                 .child(
                     action_button(
                         "quit",
-                        "退出 BongoCat",
+                        tr(lang, "退出 BongoCat", "Quit BongoCat"),
                         false,
                         theme,
                         accent,
@@ -919,16 +962,21 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
                 ),
         )
         .child(
-            text("Ctrl+Alt+B 设置 · K/M/G 输入 · T 置顶 · H 猫咪")
-                .key("shortcut-hint")
-                .w_full()
-                .align(Align::Center)
-                .font(type_::LABEL)
-                .color(theme.text_secondary),
+            text(tr(
+                lang,
+                "Ctrl+Alt+B 设置 · K/M/G 输入 · T 置顶 · H 猫咪",
+                "Ctrl+Alt+B Settings · K/M/G Input · T Topmost · H Cat",
+            ))
+            .key("shortcut-hint")
+            .w_full()
+            .align(Align::Center)
+            .font(type_::LABEL)
+            .color(theme.text_secondary),
         )
 }
 
 fn settings_header(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -> El {
+    let lang = state.lang();
     let mut header = row()
         .key("settings-header")
         .w_full()
@@ -957,22 +1005,24 @@ fn settings_header(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
                 ),
         );
     if state.shared.edit_mode() {
-        header = header.child(compact_chip("正在编辑", theme, accent));
+        header = header.child(compact_chip(tr(lang, "正在编辑", "Editing"), theme, accent));
     }
     header = header.child(compact_chip(
         concat!("v", env!("CARGO_PKG_VERSION")),
         theme,
         accent,
     ));
-    header.child(status_chip(state.status.label(), theme, accent))
+    header.child(status_chip(state.status.label(lang), lang, theme, accent))
 }
 
 fn settings_sidebar(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -> El {
+    let lang = state.lang();
     let mut nav = col().key("settings-nav").w_full().gap(4.0);
     for section in SettingsSection::ALL {
         nav = nav.child(settings_nav_item(
             section,
             state.section == section,
+            lang,
             theme,
             accent,
         ));
@@ -989,7 +1039,7 @@ fn settings_sidebar(state: &SettingsWindow, theme: tok::Theme, accent: rune::Col
         .border(1.0, theme.card_border)
         .shadow(0.0, 12.0, theme.shadow_soft)
         .child(
-            text("设置")
+            text(tr(lang, "设置", "Settings"))
                 .pl(8.0)
                 .font(SECTION_TITLE)
                 .color(theme.text_secondary),
@@ -1012,8 +1062,10 @@ fn settings_sidebar(state: &SettingsWindow, theme: tok::Theme, accent: rune::Col
                 )
                 .child(
                     text(format!(
-                        "{} FPS · {}% 质量",
-                        state.settings.fps_limit, state.settings.render_quality
+                        "{} FPS · {}% {}",
+                        state.settings.fps_limit,
+                        state.settings.render_quality,
+                        tr(lang, "质量", "quality")
                     ))
                     .font(type_::LABEL)
                     .color(theme.text_secondary),
@@ -1024,6 +1076,7 @@ fn settings_sidebar(state: &SettingsWindow, theme: tok::Theme, accent: rune::Col
 fn settings_nav_item(
     section: SettingsSection,
     selected: bool,
+    lang: Lang,
     theme: tok::Theme,
     accent: rune::Color,
 ) -> El {
@@ -1042,7 +1095,7 @@ fn settings_nav_item(
         })
         .hover_fill(theme.hover)
         .role("tab")
-        .label(section.label())
+        .label(section.label(lang))
         .checked(selected)
         .focusable(true)
         .on_press(move |state: &mut SettingsWindowState| set_settings_section(state, section))
@@ -1052,7 +1105,7 @@ fn settings_nav_item(
             rune::Color::TRANSPARENT
         }))
         .child(
-            text(section.label())
+            text(section.label(lang))
                 .grow(1.0)
                 .font(type_::LABEL)
                 .color(if selected {
@@ -1064,6 +1117,7 @@ fn settings_nav_item(
 }
 
 fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -> El {
+    let lang = state.lang();
     let importing = state.import_receiver.is_some();
     let custom_available = state
         .settings
@@ -1071,15 +1125,18 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         .as_ref()
         .is_some_and(|path| path.exists());
     let custom_status = state.import_status.clone().unwrap_or_else(|| {
-        state
-            .settings
-            .custom_model_name
-            .clone()
-            .unwrap_or_else(|| "支持 .zip / .moc3 / .model3.json / .inp".to_owned())
+        state.settings.custom_model_name.clone().unwrap_or_else(|| {
+            tr(
+                lang,
+                "支持 .zip / .moc3 / .model3.json / .inp",
+                "Supports .zip / .moc3 / .model3.json / .inp",
+            )
+            .to_owned()
+        })
     });
     let model_card = card(theme)
         .key("model-card")
-        .child(section_title("模型来源", theme))
+        .child(section_title(tr(lang, "模型来源", "Model Source"), theme))
         .child(
             row()
                 .key("model-choices")
@@ -1087,7 +1144,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
                 .gap(6.0)
                 .child(model_choice_button(
                     "auto",
-                    "自动",
+                    tr(lang, "自动", "Auto"),
                     ModelChoice::Auto,
                     state.settings.model_choice,
                     true,
@@ -1096,7 +1153,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
                 ))
                 .child(model_choice_button(
                     "standard",
-                    "标准",
+                    tr(lang, "标准", "Standard"),
                     ModelChoice::Standard,
                     state.settings.model_choice,
                     true,
@@ -1105,7 +1162,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
                 ))
                 .child(model_choice_button(
                     "keyboard",
-                    "键盘",
+                    tr(lang, "键盘", "Keyboard"),
                     ModelChoice::Keyboard,
                     state.settings.model_choice,
                     true,
@@ -1114,7 +1171,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
                 ))
                 .child(model_choice_button(
                     "gamepad",
-                    "手柄",
+                    tr(lang, "手柄", "Gamepad"),
                     ModelChoice::Gamepad,
                     state.settings.model_choice,
                     true,
@@ -1123,7 +1180,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
                 ))
                 .child(model_choice_button(
                     "custom",
-                    "自定义",
+                    tr(lang, "自定义", "Custom"),
                     ModelChoice::Custom,
                     state.settings.model_choice,
                     custom_available,
@@ -1141,9 +1198,9 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
                     action_button(
                         "import-model",
                         if importing {
-                            "正在导入…"
+                            tr(lang, "正在导入…", "Importing…")
                         } else {
-                            "导入模型…"
+                            tr(lang, "导入模型…", "Import Model…")
                         },
                         false,
                         theme,
@@ -1165,10 +1222,13 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
 
     let display_card = card(theme)
         .key("display-card")
-        .child(section_title("窗口与显示", theme))
+        .child(section_title(
+            tr(lang, "窗口与显示", "Window & Display"),
+            theme,
+        ))
         .child(slider_row(SliderRow {
             key: "size-slider",
-            title: "猫咪大小",
+            title: tr(lang, "猫咪大小", "Cat Size"),
             value_text: format!("{:.0}%", state.settings.scale * 100.0),
             value: model_scale_slider_value(state.settings.scale),
             theme,
@@ -1178,7 +1238,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         }))
         .child(slider_row(SliderRow {
             key: "global-opacity-slider",
-            title: "整体不透明度",
+            title: tr(lang, "整体不透明度", "Overall Opacity"),
             value_text: format!("{:.0}%", state.settings.opacity * 100.0),
             value: ((state.settings.opacity - 0.01) / 0.99).clamp(0.0, 1.0),
             theme,
@@ -1188,8 +1248,12 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         }))
         .child(toggle_row(
             "mirror",
-            "水平镜像",
-            "猫咪、背景与按键图层一起左右翻转",
+            tr(lang, "水平镜像", "Horizontal Mirror"),
+            tr(
+                lang,
+                "猫咪、背景与按键图层一起左右翻转",
+                "Flip the cat, background, and key layers horizontally",
+            ),
             state.settings.mirror,
             ToggleField::Mirror,
             theme,
@@ -1197,8 +1261,12 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         ))
         .child(toggle_row(
             "flip-vertical",
-            "垂直旋转",
-            "猫咪、背景与按键图层一起上下翻转",
+            tr(lang, "垂直旋转", "Vertical Flip"),
+            tr(
+                lang,
+                "猫咪、背景与按键图层一起上下翻转",
+                "Flip the cat, background, and key layers vertically",
+            ),
             state.settings.flip_vertical,
             ToggleField::FlipVertical,
             theme,
@@ -1207,10 +1275,10 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
 
     let performance_card = card(theme)
         .key("performance-card")
-        .child(section_title("渲染性能", theme))
+        .child(section_title(tr(lang, "渲染性能", "Rendering Performance"), theme))
         .child(slider_row(SliderRow {
             key: "fps-slider",
-            title: "帧率上限",
+            title: tr(lang, "帧率上限", "Frame Rate Limit"),
             value_text: format!("{} FPS", state.settings.fps_limit),
             value: (state.settings.fps_limit.saturating_sub(MIN_FPS) as f32
                 / (MAX_FPS - MIN_FPS) as f32)
@@ -1222,7 +1290,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         }))
         .child(slider_row(SliderRow {
             key: "render-quality-slider",
-            title: "渲染精度",
+            title: tr(lang, "渲染精度", "Render Quality"),
             value_text: format!("{}%", state.settings.render_quality),
             value: (state
                 .settings
@@ -1236,14 +1304,14 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
             on_commit: persist,
         }))
         .child(
-            text("降低帧率或渲染精度可减少 CPU 与 GPU 占用；空闲时不会持续重绘。")
+            text(tr(lang, "降低帧率或渲染精度可减少 CPU 与 GPU 占用；空闲时不会持续重绘。", "Lower the frame rate or render quality to reduce CPU and GPU usage; idle frames are not redrawn continuously."))
                 .w_full()
                 .wrap()
                 .font(type_::LABEL)
                 .color(theme.text_secondary),
         )
         .child(
-            text("关闭鼠标输入和悬停淡出后，程序不再追踪全局鼠标移动。")
+            text(tr(lang, "关闭鼠标输入和悬停淡出后，程序不再追踪全局鼠标移动。", "Global mouse tracking stops when both mouse input and hover fade are disabled."))
                 .w_full()
                 .wrap()
                 .font(type_::LABEL)
@@ -1252,10 +1320,10 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
 
     let resource_card = card(theme)
         .key("resource-budget-card")
-        .child(section_title("资源预算", theme))
+        .child(section_title(tr(lang, "资源预算", "Resource Budgets"), theme))
         .child(
             text(
-                "百分比表示允许使用的当前剩余资源。预算越低，缓存、渲染分辨率与帧时间目标越保守。",
+                tr(lang, "百分比表示允许使用的当前剩余资源。预算越低，缓存、渲染分辨率与帧时间目标越保守。", "Percentages are shares of currently available resources. Lower budgets make caches, render resolution, and frame-time targets more conservative."),
             )
             .w_full()
             .wrap()
@@ -1264,7 +1332,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         )
         .child(slider_row(SliderRow {
             key: "cpu-budget-slider",
-            title: "CPU 预算",
+            title: tr(lang, "CPU 预算", "CPU Budget"),
             value_text: format!("{}%", state.settings.cpu_budget_percent),
             value: resource_budget_slider_value(state.settings.cpu_budget_percent),
             theme,
@@ -1274,7 +1342,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         }))
         .child(slider_row(SliderRow {
             key: "ram-budget-slider",
-            title: "内存预算",
+            title: tr(lang, "内存预算", "Memory Budget"),
             value_text: format!("{}%", state.settings.ram_budget_percent),
             value: resource_budget_slider_value(state.settings.ram_budget_percent),
             theme,
@@ -1284,7 +1352,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         }))
         .child(slider_row(SliderRow {
             key: "gpu-budget-slider",
-            title: "GPU 预算",
+            title: tr(lang, "GPU 预算", "GPU Budget"),
             value_text: format!("{}%", state.settings.gpu_budget_percent),
             value: resource_budget_slider_value(state.settings.gpu_budget_percent),
             theme,
@@ -1293,7 +1361,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
             on_commit: persist,
         }))
         .child(
-            text("CPU 与 GPU 预算共同限制像素吞吐并参与帧时间自适应；GPU 预算不依赖厂商驱动接口。")
+            text(tr(lang, "CPU 与 GPU 预算共同限制像素吞吐并参与帧时间自适应；GPU 预算不依赖厂商驱动接口。", "CPU and GPU budgets cap pixel throughput and participate in frame-time adaptation. GPU budgeting does not depend on vendor driver APIs."))
                 .w_full()
                 .wrap()
                 .font(type_::LABEL)
@@ -1311,13 +1379,21 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
 }
 
 fn behavior_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -> El {
+    let lang = state.lang();
     let window_card = card(theme)
         .key("window-card")
-        .child(section_title("桌宠窗口", theme))
+        .child(section_title(
+            tr(lang, "桌宠窗口", "Desktop Pet Window"),
+            theme,
+        ))
         .child(toggle_row(
             "edit-mode",
-            "移动模式",
-            "关闭鼠标穿透，可拖动猫咪调整位置",
+            tr(lang, "移动模式", "Movement Mode"),
+            tr(
+                lang,
+                "关闭鼠标穿透，可拖动猫咪调整位置",
+                "Disable mouse click-through to drag and position the cat",
+            ),
             state.shared.edit_mode(),
             ToggleField::EditMode,
             theme,
@@ -1325,8 +1401,12 @@ fn behavior_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color)
         ))
         .child(toggle_row(
             "always-on-top",
-            "始终置顶",
-            "让猫咪保持在其他窗口上方，快捷键 Ctrl+Alt+T",
+            tr(lang, "始终置顶", "Always on Top"),
+            tr(
+                lang,
+                "让猫咪保持在其他窗口上方，快捷键 Ctrl+Alt+T",
+                "Keep the cat above other windows; shortcut Ctrl+Alt+T",
+            ),
             state.settings.always_on_top,
             ToggleField::AlwaysOnTop,
             theme,
@@ -1334,8 +1414,12 @@ fn behavior_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color)
         ))
         .child(toggle_row(
             "mirror-pointer-x",
-            "鼠标 X 轴反向",
-            "修正模型对鼠标左右方向的响应",
+            tr(lang, "鼠标 X 轴反向", "Invert Mouse X Axis"),
+            tr(
+                lang,
+                "修正模型对鼠标左右方向的响应",
+                "Reverse the model response to horizontal pointer movement",
+            ),
             state.settings.mirror_pointer_x,
             ToggleField::MirrorPointerX,
             theme,
@@ -1343,8 +1427,12 @@ fn behavior_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color)
         ))
         .child(toggle_row(
             "mirror-pointer-y",
-            "鼠标 Y 轴反向",
-            "修正模型对鼠标上下方向的响应",
+            tr(lang, "鼠标 Y 轴反向", "Invert Mouse Y Axis"),
+            tr(
+                lang,
+                "修正模型对鼠标上下方向的响应",
+                "Reverse the model response to vertical pointer movement",
+            ),
             state.settings.mirror_pointer_y,
             ToggleField::MirrorPointerY,
             theme,
@@ -1353,11 +1441,15 @@ fn behavior_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color)
 
     let fade_card = card(theme)
         .key("fade-card")
-        .child(section_title("鼠标悬停", theme))
+        .child(section_title(tr(lang, "鼠标悬停", "Mouse Hover"), theme))
         .child(toggle_row(
             "fade-enabled",
-            "悬停时渐隐",
-            "鼠标放到猫咪上后降低不透明度",
+            tr(lang, "悬停时渐隐", "Fade on Hover"),
+            tr(
+                lang,
+                "鼠标放到猫咪上后降低不透明度",
+                "Reduce opacity while the pointer is over the cat",
+            ),
             state.settings.fade_on_hover,
             ToggleField::Fade,
             theme,
@@ -1365,7 +1457,7 @@ fn behavior_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color)
         ))
         .child(slider_row(SliderRow {
             key: "hover-delay-slider",
-            title: "触发延迟",
+            title: tr(lang, "触发延迟", "Trigger Delay"),
             value_text: format!("{} ms", state.settings.hover_delay_ms),
             value: state.settings.hover_delay_ms as f32 / 2_000.0,
             theme,
@@ -1375,7 +1467,7 @@ fn behavior_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color)
         }))
         .child(slider_row(SliderRow {
             key: "opacity-slider",
-            title: "悬停不透明度",
+            title: tr(lang, "悬停不透明度", "Hover Opacity"),
             value_text: format!("{:.0}%", state.settings.hover_opacity * 100.0),
             value: state.settings.hover_opacity,
             theme,
@@ -1385,7 +1477,7 @@ fn behavior_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color)
         }))
         .child(slider_row(SliderRow {
             key: "fade-slider",
-            title: "渐隐时长",
+            title: tr(lang, "渐隐时长", "Fade Duration"),
             value_text: format!("{} ms", state.settings.fade_ms),
             value: state.settings.fade_ms as f32 / 2_000.0,
             theme,
@@ -1396,11 +1488,15 @@ fn behavior_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color)
 
     let idle_card = card(theme)
         .key("idle-card")
-        .child(section_title("待机隐藏", theme))
+        .child(section_title(tr(lang, "待机隐藏", "Idle Hiding"), theme))
         .child(toggle_row(
             "idle-hide",
-            "无操作时隐藏",
-            "键盘、鼠标或手柄活动会立即唤醒猫咪",
+            tr(lang, "无操作时隐藏", "Hide When Idle"),
+            tr(
+                lang,
+                "键盘、鼠标或手柄活动会立即唤醒猫咪",
+                "Keyboard, mouse, or gamepad activity wakes the cat immediately",
+            ),
             state.settings.idle_hide,
             ToggleField::IdleHide,
             theme,
@@ -1408,10 +1504,11 @@ fn behavior_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color)
         ))
         .child(slider_row(SliderRow {
             key: "idle-delay-slider",
-            title: "等待时间",
+            title: tr(lang, "等待时间", "Wait Time"),
             value_text: format!(
-                "{:.0} 秒",
-                state.settings.idle_hide_delay_ms as f32 / 1_000.0
+                "{:.0} {}",
+                state.settings.idle_hide_delay_ms as f32 / 1_000.0,
+                tr(lang, "秒", "sec")
             ),
             value: ((state.settings.idle_hide_delay_ms as f32 - 5_000.0) / 595_000.0)
                 .clamp(0.0, 1.0),
@@ -1431,13 +1528,18 @@ fn behavior_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color)
 }
 
 fn input_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -> El {
+    let lang = state.lang();
     let input_card = card(theme)
         .key("input-card")
-        .child(section_title("输入来源", theme))
+        .child(section_title(tr(lang, "输入来源", "Input Sources"), theme))
         .child(toggle_row(
             "keyboard-input",
-            "键盘",
-            "按键时驱动猫咪打字手势",
+            tr(lang, "键盘", "Keyboard"),
+            tr(
+                lang,
+                "按键时驱动猫咪打字手势",
+                "Drive the typing gesture from key presses",
+            ),
             !state.settings.ignore_keyboard,
             ToggleField::KeyboardInput,
             theme,
@@ -1445,8 +1547,12 @@ fn input_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) ->
         ))
         .child(toggle_row(
             "pointer-input",
-            "鼠标",
-            "点击与滚轮时驱动猫爪",
+            tr(lang, "鼠标", "Mouse"),
+            tr(
+                lang,
+                "点击与滚轮时驱动猫爪",
+                "Drive the paws from clicks and wheel input",
+            ),
             !state.settings.ignore_pointer,
             ToggleField::PointerInput,
             theme,
@@ -1454,8 +1560,12 @@ fn input_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) ->
         ))
         .child(toggle_row(
             "gamepad-input",
-            "手柄",
-            "按键和摇杆会驱动对应手势",
+            tr(lang, "手柄", "Gamepad"),
+            tr(
+                lang,
+                "按键和摇杆会驱动对应手势",
+                "Drive matching gestures from buttons and sticks",
+            ),
             !state.settings.ignore_gamepad,
             ToggleField::GamepadInput,
             theme,
@@ -1464,11 +1574,11 @@ fn input_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) ->
 
     let feedback_card = card(theme)
         .key("feedback-card")
-        .child(section_title("按键反馈", theme))
+        .child(section_title(tr(lang, "按键反馈", "Key Feedback"), theme))
         .child(toggle_row(
             "show-all-keys",
-            "显示全部按住按键",
-            "关闭时每只猫爪只显示最后按下的按键",
+            tr(lang, "显示全部按住按键", "Show All Held Keys"),
+            tr(lang, "关闭时每只猫爪只显示最后按下的按键", "When disabled, each paw shows only the most recently pressed key"),
             state.settings.show_all_pressed_keys,
             ToggleField::ShowAllKeys,
             theme,
@@ -1476,7 +1586,7 @@ fn input_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) ->
         ))
         .child(slider_row(SliderRow {
             key: "dead-zone-slider",
-            title: "手柄摇杆死区",
+            title: tr(lang, "手柄摇杆死区", "Gamepad Stick Dead Zone"),
             value_text: format!("{:.0}%", state.settings.gamepad_dead_zone * 100.0),
             value: (state.settings.gamepad_dead_zone / 0.9).clamp(0.0, 1.0),
             theme,
@@ -1485,7 +1595,7 @@ fn input_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) ->
             on_commit: persist,
         }))
         .child(
-            text("若手柄静止时猫爪仍抖动，可适当提高死区；需要更灵敏时则降低。")
+            text(tr(lang, "若手柄静止时猫爪仍抖动，可适当提高死区；需要更灵敏时则降低。", "Raise the dead zone if the paws jitter while the stick is idle; lower it for faster response."))
                 .w_full()
                 .wrap()
                 .font(type_::LABEL)
@@ -1501,24 +1611,27 @@ fn input_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) ->
 }
 
 fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -> El {
+    let lang = state.lang();
     let update_status = if let Some(info) = &state.update_info {
         format!(
-            "发现新版本 v{}，当前版本 v{}（{}）",
+            "{} v{} {} v{} ({})",
+            tr(lang, "发现新版本", "New version"),
             info.latest_version,
+            tr(lang, "当前版本", "current"),
             env!("CARGO_PKG_VERSION"),
             if info.accelerated {
-                "中国镜像"
+                tr(lang, "中国镜像", "China mirror")
             } else {
-                "GitHub 直连"
+                tr(lang, "GitHub 直连", "GitHub direct")
             }
         )
     } else {
-        state.update_status.label()
+        state.update_status.label(lang)
     };
     let mut update_actions = row().key("update-actions").w_full().gap(10.0).child(
         action_button(
             "check-update",
-            "检查更新",
+            tr(lang, "检查更新", "Check for Updates"),
             false,
             theme,
             accent,
@@ -1530,7 +1643,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
         update_actions = update_actions.child(
             action_button(
                 "download-update",
-                "下载更新",
+                tr(lang, "下载更新", "Download Update"),
                 true,
                 theme,
                 accent,
@@ -1540,18 +1653,74 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
         );
     }
 
+    let language_card = card(theme)
+        .key("language-card")
+        .child(section_title(tr(lang, "语言", "Language"), theme))
+        .child(
+            row()
+                .key("language-choices")
+                .w_full()
+                .gap(6.0)
+                .child(language_choice_button(
+                    "language-auto",
+                    Language::Auto.label(lang),
+                    Language::Auto,
+                    state.settings.language,
+                    theme,
+                    accent,
+                ))
+                .child(language_choice_button(
+                    "language-en",
+                    Language::English.label(lang),
+                    Language::English,
+                    state.settings.language,
+                    theme,
+                    accent,
+                ))
+                .child(language_choice_button(
+                    "language-zh",
+                    Language::ChineseSimplified.label(lang),
+                    Language::ChineseSimplified,
+                    state.settings.language,
+                    theme,
+                    accent,
+                )),
+        )
+        .child(
+            text(tr(
+                lang,
+                "跟随系统会根据操作系统语言自动选择英文或简体中文。",
+                "System automatically selects English or Simplified Chinese from the operating-system locale.",
+            ))
+            .w_full()
+            .wrap()
+            .font(type_::LABEL)
+            .color(theme.text_secondary),
+        );
+
     let autostart_available = !crate::config::portable_mode();
     let startup_card = card(theme)
         .key("startup-card")
-        .child(section_title("启动与更新", theme))
+        .child(section_title(
+            tr(lang, "启动与更新", "Startup & Updates"),
+            theme,
+        ))
         .child(
             toggle_row(
                 "autostart",
-                "开机自动启动",
+                tr(lang, "开机自动启动", "Launch at Login"),
                 if autostart_available {
-                    "使用当前程序路径注册登录启动项"
+                    tr(
+                        lang,
+                        "使用当前程序路径注册登录启动项",
+                        "Register the current executable as a login item",
+                    )
                 } else {
-                    "便携模式不支持开机自启动"
+                    tr(
+                        lang,
+                        "便携模式不支持开机自启动",
+                        "Launch at login is unavailable in Portable Mode",
+                    )
                 },
                 state.settings.autostart,
                 ToggleField::Autostart,
@@ -1562,8 +1731,12 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
         )
         .child(toggle_row(
             "auto-check-updates",
-            "自动检查更新",
-            "启动时检查新版本，中国大陆会自动使用镜像",
+            tr(lang, "自动检查更新", "Automatically Check for Updates"),
+            tr(
+                lang,
+                "启动时检查新版本，中国大陆会自动使用镜像",
+                "Check for updates on startup; mainland China uses the mirror automatically",
+            ),
             state.settings.auto_check_updates,
             ToggleField::AutoCheckUpdates,
             theme,
@@ -1582,11 +1755,11 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
     let total_characters = state.typing_total_characters;
     let typing_card = card(theme)
         .key("typing-stats-card")
-        .child(section_title("打字统计", theme))
+        .child(section_title(tr(lang, "打字统计", "Typing Statistics"), theme))
         .child(toggle_row(
             "typing-stats-enabled",
-            "启用打字统计",
-            "默认关闭；开启后会读取焦点控件文本用于计数，仅在内存中处理",
+            tr(lang, "启用打字统计", "Enable Typing Statistics"),
+            tr(lang, "默认关闭；开启后会读取焦点控件文本用于计数，仅在内存中处理", "Disabled by default; when enabled, focused control text is used for counting and processed only in memory"),
             state.settings.typing_stats_enabled,
             ToggleField::TypingStats,
             theme,
@@ -1601,12 +1774,12 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
                         .grow(1.0)
                         .gap(2.0)
                         .child(
-                            text(format!("{session_characters} 字"))
+                            text(format!("{session_characters} {}", tr(lang, "字", "chars")))
                                 .font(APP_TITLE)
                                 .color(theme.text),
                         )
                         .child(
-                            text("本次运行")
+                            text(tr(lang, "本次运行", "This Session"))
                                 .font(type_::LABEL)
                                 .color(theme.text_secondary),
                         ),
@@ -1616,19 +1789,19 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
                         .grow(1.0)
                         .gap(2.0)
                         .child(
-                            text(format!("{total_characters} 字"))
+                            text(format!("{total_characters} {}", tr(lang, "字", "chars")))
                                 .font(APP_TITLE)
                                 .color(theme.text),
                         )
                         .child(
-                            text("累计输入")
+                            text(tr(lang, "累计输入", "Total Input"))
                                 .font(type_::LABEL)
                                 .color(theme.text_secondary),
                         ),
                 ),
         )
         .child(
-            text("仅保存字符数量，不保存输入内容；开启后会短暂读取焦点控件文本，切换窗口或密码控件时清零")
+            text(tr(lang, "仅保存字符数量，不保存输入内容；开启后会短暂读取焦点控件文本，切换窗口或密码控件时清零", "Only counts are stored, never input content. When enabled, focused text is read briefly and cleared when switching windows or to password controls."))
                 .w_full()
                 .wrap()
                 .font(type_::LABEL)
@@ -1637,7 +1810,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
         .child(
             action_button(
                 "clear-typing-stats",
-                "清除统计",
+                tr(lang, "清除统计", "Clear Statistics"),
                 false,
                 theme,
                 accent,
@@ -1648,11 +1821,18 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
 
     let migration_card = card(theme)
         .key("migration-card")
-        .child(section_title("迁移与存储", theme))
+        .child(section_title(
+            tr(lang, "迁移与存储", "Migration & Storage"),
+            theme,
+        ))
         .child(
             action_button(
                 "legacy-migration",
-                "从上一代 BongoCat 迁移",
+                tr(
+                    lang,
+                    "从上一代 BongoCat 迁移",
+                    "Migrate from Legacy BongoCat",
+                ),
                 false,
                 theme,
                 accent,
@@ -1663,11 +1843,26 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
         .child(
             text(state.system_status.clone().unwrap_or_else(|| {
                 if state.settings.legacy_migration_version > 0 {
-                    "上一代迁移已完成，可再次执行以覆盖当前设置".to_owned()
+                    tr(
+                        lang,
+                        "上一代迁移已完成，可再次执行以覆盖当前设置",
+                        "Legacy migration is complete; run again to overwrite current settings",
+                    )
+                    .to_owned()
                 } else if state.legacy_available {
-                    "检测到上一代 BongoCat 数据，点击上方按钮迁移".to_owned()
+                    tr(
+                        lang,
+                        "检测到上一代 BongoCat 数据，点击上方按钮迁移",
+                        "Legacy BongoCat data detected; use the button above to migrate",
+                    )
+                    .to_owned()
                 } else {
-                    "未检测到上一代 BongoCat 数据".to_owned()
+                    tr(
+                        lang,
+                        "未检测到上一代 BongoCat 数据",
+                        "No legacy BongoCat data detected",
+                    )
+                    .to_owned()
                 }
             }))
             .w_full()
@@ -1679,9 +1874,9 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
             text(format!(
                 "{}：{}",
                 if crate::config::portable_mode() {
-                    "便携设置"
+                    tr(lang, "便携设置", "Portable Settings")
                 } else {
-                    "设置文件"
+                    tr(lang, "设置文件", "Settings File")
                 },
                 crate::config::config_path().display()
             ))
@@ -1695,23 +1890,66 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
         .key("system-page")
         .w_full()
         .gap(12.0)
+        .child(language_card)
         .child(startup_card)
         .child(typing_card)
         .child(migration_card)
 }
 
 fn current_model_label(state: &SettingsWindow) -> String {
+    let lang = state.lang();
     match state.settings.model_choice {
-        ModelChoice::Auto => "自动匹配模型".to_owned(),
-        ModelChoice::Standard => "标准模型".to_owned(),
-        ModelChoice::Keyboard => "键盘模型".to_owned(),
-        ModelChoice::Gamepad => "手柄模型".to_owned(),
+        ModelChoice::Auto => tr(lang, "自动匹配模型", "Auto model").to_owned(),
+        ModelChoice::Standard => tr(lang, "标准模型", "Standard model").to_owned(),
+        ModelChoice::Keyboard => tr(lang, "键盘模型", "Keyboard model").to_owned(),
+        ModelChoice::Gamepad => tr(lang, "手柄模型", "Gamepad model").to_owned(),
         ModelChoice::Custom => state
             .settings
             .custom_model_name
             .clone()
-            .unwrap_or_else(|| "自定义模型".to_owned()),
+            .unwrap_or_else(|| tr(lang, "自定义模型", "Custom model").to_owned()),
     }
+}
+
+fn language_choice_button(
+    key: &'static str,
+    label: &'static str,
+    language: Language,
+    selected: Language,
+    theme: tok::Theme,
+    accent: rune::Color,
+) -> El {
+    let active = language == selected;
+    row()
+        .key(key)
+        .grow(1.0)
+        .h(38.0)
+        .center()
+        .radius(9.0)
+        .fill(if active { accent } else { theme.control_off })
+        .hover_fill(if active {
+            accent.alpha(0.88)
+        } else {
+            theme.hover
+        })
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .on_press_tx(move |state: &mut SettingsWindowState, tx: &mut Tx| {
+            set_language(state, tx, language)
+        })
+        .child(text(label).font(type_::LABEL).color(if active {
+            rune::Color::WHITE
+        } else {
+            theme.text
+        }))
+}
+
+fn set_language(state: &mut SettingsWindowState, tx: &mut Tx, language: Language) {
+    state.settings.language = language;
+    sync_settings(state);
+    persist(state);
+    tx.set_title(tr(state.lang(), "BongoCat 设置", "BongoCat Settings"));
 }
 
 fn compact_chip(label: &'static str, theme: tok::Theme, accent: rune::Color) -> El {
@@ -1729,6 +1967,7 @@ fn set_settings_section(state: &mut SettingsWindowState, section: SettingsSectio
 }
 
 fn settings_poll(state: &mut SettingsWindow, _now: f64, tx: &mut Tx) -> bool {
+    let lang = state.lang();
     let mut changed = false;
     let version = state.shared.settings_version();
     if state.settings_version != version {
@@ -1755,7 +1994,12 @@ fn settings_poll(state: &mut SettingsWindow, _now: f64, tx: &mut Tx) -> bool {
         .as_ref()
         .and_then(|receiver| match receiver.try_recv() {
             Ok(result) => Some(result),
-            Err(TryRecvError::Disconnected) => Some(Err("模型导入线程意外结束".to_owned())),
+            Err(TryRecvError::Disconnected) => Some(Err(tr(
+                lang,
+                "模型导入线程意外结束",
+                "Model import thread ended unexpectedly",
+            )
+            .to_owned())),
             Err(TryRecvError::Empty) => None,
         });
     if let Some(result) = incoming {
@@ -1765,12 +2009,20 @@ fn settings_poll(state: &mut SettingsWindow, _now: f64, tx: &mut Tx) -> bool {
                 state.settings.custom_model_path = Some(imported.inp_path);
                 state.settings.custom_model_name = Some(imported.name.clone());
                 state.settings.model_choice = ModelChoice::Custom;
-                state.import_status = Some(format!("已导入：{}", imported.name));
+                state.import_status = Some(if lang == Lang::Chinese {
+                    format!("已导入：{}", imported.name)
+                } else {
+                    format!("Imported: {}", imported.name)
+                });
                 sync_settings(state);
                 persist(state);
             }
             Err(error) => {
-                state.import_status = Some(format!("导入失败：{error}"));
+                state.import_status = Some(if lang == Lang::Chinese {
+                    format!("导入失败：{error}")
+                } else {
+                    format!("Import failed: {error}")
+                });
             }
         }
         changed = true;
@@ -1781,7 +2033,12 @@ fn settings_poll(state: &mut SettingsWindow, _now: f64, tx: &mut Tx) -> bool {
         .as_ref()
         .and_then(|receiver| match receiver.try_recv() {
             Ok(result) => Some(result),
-            Err(TryRecvError::Disconnected) => Some(Err("更新检查线程意外结束".to_owned())),
+            Err(TryRecvError::Disconnected) => Some(Err(tr(
+                lang,
+                "更新检查线程意外结束",
+                "Update-check thread ended unexpectedly",
+            )
+            .to_owned())),
             Err(TryRecvError::Empty) => None,
         });
     if let Some(result) = update {
@@ -1837,7 +2094,7 @@ fn section_title(label: &'static str, theme: tok::Theme) -> El {
         .color(theme.text_secondary)
 }
 
-fn status_chip(label: &'static str, theme: tok::Theme, accent: rune::Color) -> El {
+fn status_chip(label: &'static str, lang: Lang, theme: tok::Theme, accent: rune::Color) -> El {
     row()
         .h(26.0)
         .px(10.0)
@@ -1847,7 +2104,10 @@ fn status_chip(label: &'static str, theme: tok::Theme, accent: rune::Color) -> E
         .fill(accent.alpha(0.12))
         .child(el().size(7.0, 7.0).radius(4.0).fill(accent))
         .child(text(label).font(type_::LABEL).color(theme.text))
-        .label(format!("当前输入：{label}"))
+        .label(format!(
+            "{}: {label}",
+            tr(lang, "当前输入", "Current input")
+        ))
 }
 
 #[derive(Clone, Copy)]
@@ -2166,14 +2426,22 @@ fn download_update(state: &mut SettingsWindowState, tx: &mut Tx) {
 }
 
 fn start_legacy_migration(state: &mut SettingsWindowState, tx: &mut Tx) {
+    let lang = state.lang();
     let Some(source) = crate::legacy_migration::detect() else {
-        state.system_status = Some("未找到上一代 BongoCat 数据".to_owned());
+        state.system_status = Some(
+            tr(
+                lang,
+                "未找到上一代 BongoCat 数据",
+                "No legacy BongoCat data found",
+            )
+            .to_owned(),
+        );
         tx.instant();
         return;
     };
-    match crate::legacy_migration::migrate(state.settings.clone(), &source) {
+    match crate::legacy_migration::migrate(state.settings.clone(), &source, lang) {
         Ok(result) => {
-            let mut summary = result.summary();
+            let mut summary = result.summary(lang);
             let legacy_autostart = result.legacy_autostart;
             state.settings = result.settings;
             if let Some(enabled) = legacy_autostart {
@@ -2181,13 +2449,18 @@ fn start_legacy_migration(state: &mut SettingsWindowState, tx: &mut Tx) {
                     Ok(()) => {
                         state.settings.autostart = enabled;
                         summary.push_str(if enabled {
-                            "；已启用开机自启"
+                            tr(lang, "；已启用开机自启", "; launch at login enabled")
                         } else {
-                            "；已关闭开机自启"
+                            tr(lang, "；已关闭开机自启", "; launch at login disabled")
                         });
                     }
                     Err(error) => {
-                        summary.push_str(&format!("；开机自启迁移失败：{error:#}"));
+                        let error_note = if lang == Lang::Chinese {
+                            format!("；开机自启迁移失败：{error:#}")
+                        } else {
+                            format!("; launch-at-login migration failed: {error:#}")
+                        };
+                        summary.push_str(&error_note);
                     }
                 }
             }
@@ -2197,20 +2470,29 @@ fn start_legacy_migration(state: &mut SettingsWindowState, tx: &mut Tx) {
             persist(state);
         }
         Err(error) => {
-            state.system_status = Some(format!("上一代迁移失败：{error:#}"));
+            state.system_status = Some(if lang == Lang::Chinese {
+                format!("上一代迁移失败：{error:#}")
+            } else {
+                format!("Legacy migration failed: {error:#}")
+            });
         }
     }
     tx.instant();
 }
 
 fn start_import(state: &mut SettingsWindowState, _tx: &mut Tx) {
+    let lang = state.lang();
     if state.import_receiver.is_some() {
         return;
     }
     let Some(path) = rfd::FileDialog::new()
-        .set_title("导入 BongoCat / Live2D 模型")
+        .set_title(tr(
+            lang,
+            "导入 BongoCat / Live2D 模型",
+            "Import BongoCat / Live2D Model",
+        ))
         .add_filter(
-            "支持的模型 / Supported Models",
+            tr(lang, "支持的模型", "Supported Models"),
             &["zip", "moc3", "json", "inp"],
         )
         .pick_file()
@@ -2220,7 +2502,7 @@ fn start_import(state: &mut SettingsWindowState, _tx: &mut Tx) {
 
     let (sender, receiver) = mpsc::channel();
     state.import_receiver = Some(receiver);
-    state.import_status = Some("正在转换模型…".to_owned());
+    state.import_status = Some(tr(lang, "正在转换模型…", "Converting model…").to_owned());
     let destination = models_dir();
     let spawn = thread::Builder::new()
         .name("bongo-model-import".to_owned())
@@ -2231,7 +2513,11 @@ fn start_import(state: &mut SettingsWindowState, _tx: &mut Tx) {
         });
     if let Err(error) = spawn {
         state.import_receiver = None;
-        state.import_status = Some(format!("无法启动模型导入线程：{error}"));
+        state.import_status = Some(if lang == Lang::Chinese {
+            format!("无法启动模型导入线程：{error}")
+        } else {
+            format!("Unable to start the model-import thread: {error}")
+        });
     }
 }
 
@@ -2521,7 +2807,11 @@ pub fn build_windows(
     let settings_spec = rune::WindowSpec::new(
         "settings",
         rune::AppSpec {
-            title: "BongoCat 设置",
+            title: tr(
+                settings.language.resolve(),
+                "BongoCat 设置",
+                "BongoCat Settings",
+            ),
             size: (SETTINGS_WIDTH, SETTINGS_HEIGHT),
             min_size: Some((SETTINGS_WIDTH, SETTINGS_HEIGHT)),
             init: settings_panic_init,

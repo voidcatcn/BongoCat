@@ -696,6 +696,31 @@ mod tests {
         let data = std::fs::read(&imported.inp_path).unwrap();
         let model = crate::model::load_inp(&data).expect("converted model should parse");
         assert!(model.canvas.x > 0.0 && model.canvas.y > 0.0);
+
+        let mut renderer = crate::render::CatRenderer::new().expect("renderer");
+        renderer
+            .set_custom_model(Some(&imported.inp_path))
+            .expect("converted model should load");
+        let state = crate::render::VisualState {
+            scene: crate::render::SceneKind::Custom,
+            left_paw: 0.0,
+            right_paw: 0.0,
+            keyboard_left: 0.0,
+            keyboard_right: 0.0,
+            wave: 0.0,
+            flip_vertical: false,
+            pointer: glam::Vec2::ZERO,
+            left_stick: glam::Vec2::ZERO,
+            right_stick: glam::Vec2::ZERO,
+            opacity: 1.0,
+        };
+        let frame = renderer
+            .render(612, 354, 0.0, 0.0, &state, &[])
+            .expect("converted model should render");
+        assert!(
+            frame.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0),
+            "converted model should produce visible pixels"
+        );
         std::fs::remove_dir_all(root).ok();
     }
 

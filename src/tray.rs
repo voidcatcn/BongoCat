@@ -11,6 +11,7 @@ mod platform {
     use rune::{Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
 
     use crate::autostart;
+    use crate::i18n::tr;
     use crate::shared::Shared;
 
     pub struct AppTray {
@@ -21,8 +22,9 @@ mod platform {
         let slot = Arc::new(Mutex::new(None));
         let weak = Arc::downgrade(&slot);
         let callback_shared = Arc::clone(&shared);
+        let lang = shared.settings().language.resolve();
         let spec = TraySpec::new("dev.bongocat.desktop", "BongoCat", tray_icon())
-            .tooltip("BongoCat - 桌宠")
+            .tooltip(tr(lang, "BongoCat - 桌宠", "BongoCat - Desktop Pet"))
             .menu(menu(&shared));
         let tray = match Tray::new(spec, move |event| {
             let mut refresh = true;
@@ -90,30 +92,62 @@ mod platform {
 
     fn menu(shared: &Shared) -> Vec<TrayItem> {
         let settings = shared.settings();
+        let lang = settings.language.resolve();
         let mut items = vec![
-            TrayItem::action("settings", "打开设置"),
+            TrayItem::action("settings", tr(lang, "打开设置", "Open Settings")),
             TrayItem::action(
                 "pet",
                 if shared.pet_visible() {
-                    "隐藏猫咪"
+                    tr(lang, "隐藏猫咪", "Hide Cat")
                 } else {
-                    "显示猫咪"
+                    tr(lang, "显示猫咪", "Show Cat")
                 },
             ),
             TrayItem::Separator,
-            TrayItem::check("edit", "移动模式", shared.edit_mode()),
-            TrayItem::check("keyboard", "键盘响应", !settings.ignore_keyboard),
-            TrayItem::check("pointer", "鼠标响应", !settings.ignore_pointer),
-            TrayItem::check("gamepad", "手柄响应", !settings.ignore_gamepad),
+            TrayItem::check(
+                "edit",
+                tr(lang, "移动模式", "Movement Mode"),
+                shared.edit_mode(),
+            ),
+            TrayItem::check(
+                "keyboard",
+                tr(lang, "键盘响应", "Keyboard Response"),
+                !settings.ignore_keyboard,
+            ),
+            TrayItem::check(
+                "pointer",
+                tr(lang, "鼠标响应", "Mouse Response"),
+                !settings.ignore_pointer,
+            ),
+            TrayItem::check(
+                "gamepad",
+                tr(lang, "手柄响应", "Gamepad Response"),
+                !settings.ignore_gamepad,
+            ),
             TrayItem::Separator,
-            TrayItem::check("top", "始终置顶", settings.always_on_top),
-            TrayItem::check("mirror", "水平镜像", settings.mirror),
+            TrayItem::check(
+                "top",
+                tr(lang, "始终置顶", "Always on Top"),
+                settings.always_on_top,
+            ),
+            TrayItem::check(
+                "mirror",
+                tr(lang, "水平镜像", "Horizontal Mirror"),
+                settings.mirror,
+            ),
         ];
         if !crate::config::portable_mode() {
-            items.push(TrayItem::check("autostart", "开机自启", settings.autostart));
+            items.push(TrayItem::check(
+                "autostart",
+                tr(lang, "开机自启", "Launch at Login"),
+                settings.autostart,
+            ));
         }
         items.push(TrayItem::Separator);
-        items.push(TrayItem::action("quit", "退出 BongoCat"));
+        items.push(TrayItem::action(
+            "quit",
+            tr(lang, "退出 BongoCat", "Quit BongoCat"),
+        ));
         items
     }
 
@@ -122,7 +156,9 @@ mod platform {
             return;
         };
         if let Some(tray) = lock(&slot).as_ref() {
+            let lang = shared.settings().language.resolve();
             tray.set_menu(menu(shared));
+            tray.set_tooltip(tr(lang, "BongoCat - 桌宠", "BongoCat - Desktop Pet"));
         }
     }
 
