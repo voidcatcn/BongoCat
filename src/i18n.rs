@@ -33,12 +33,12 @@ impl Language {
 
     pub fn key(self) -> &'static str {
         match self {
-            Self::Auto => "auto",
-            Self::English => "en",
-            Self::ChineseSimplified => "zh-cn",
-            Self::ChineseTraditional => "zh-tw",
-            Self::Japanese => "ja",
-            Self::Korean => "ko",
+            Self::Auto => "language-auto",
+            Self::English => "language-en",
+            Self::ChineseSimplified => "language-zh-cn",
+            Self::ChineseTraditional => "language-zh-tw",
+            Self::Japanese => "language-ja",
+            Self::Korean => "language-ko",
         }
     }
 
@@ -53,14 +53,25 @@ impl Language {
         }
     }
 
+    pub fn native_label(self) -> &'static str {
+        match self {
+            Self::Auto => "System",
+            Self::English => "English",
+            Self::ChineseSimplified => "简体中文",
+            Self::ChineseTraditional => "繁體中文",
+            Self::Japanese => "日本語",
+            Self::Korean => "한국어",
+        }
+    }
+
     pub fn label(self, ui: Lang) -> &'static str {
         match self {
             Self::Auto => tr(ui, "跟随系统", "System"),
-            Self::English => "English",
+            Self::English => tr(ui, "英文", "English"),
             Self::ChineseSimplified => tr(ui, "简体中文", "Simplified Chinese"),
             Self::ChineseTraditional => tr(ui, "繁體中文", "Traditional Chinese"),
-            Self::Japanese => "日本語",
-            Self::Korean => "한국어",
+            Self::Japanese => tr(ui, "日文", "Japanese"),
+            Self::Korean => tr(ui, "韩文", "Korean"),
         }
     }
 }
@@ -264,6 +275,9 @@ translations! {
     "current" => ("目前", "現在", "현재"),
     "quality" => ("品質", "品質", "품질"),
     "sec" => ("秒", "秒", "초"),
+    "English" => ("英文", "英語", "영어"),
+    "Japanese" => ("日文", "日本語", "일본어"),
+    "Korean" => ("韓文", "韓国語", "한국어"),
     "Simplified Chinese" => ("簡體中文", "簡体字中国語", "중국어 간체"),
     "Traditional Chinese" => ("繁體中文", "繁体字中国語", "중국어 번체"),
 }
@@ -309,10 +323,13 @@ mod tests {
     }
 
     #[test]
-    fn all_interface_languages_have_a_label() {
+    fn all_interface_languages_have_native_and_localized_labels() {
         for language in Language::ALL {
             assert!(!language.key().is_empty());
+            assert!(!language.native_label().is_empty());
             assert!(!language.label(Lang::English).is_empty());
         }
+        assert_eq!(Language::English.native_label(), "English");
+        assert_eq!(Language::English.label(Lang::Chinese), "英文");
     }
 }

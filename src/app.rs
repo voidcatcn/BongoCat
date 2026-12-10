@@ -30,6 +30,7 @@ pub const SETTINGS_HEIGHT: f32 = 700.0;
 
 const APP_TITLE: TextStyle = TextStyle::new(20.0, 650.0);
 const SECTION_TITLE: TextStyle = TextStyle::new(12.0, 600.0);
+const LANGUAGE_TITLE: TextStyle = TextStyle::new(13.0, 600.0);
 const MAX_RENDER_SCALE: f32 = 1.5;
 const MAX_SUPERSAMPLE_FACTOR: f32 = 4.0;
 const INPUT_IDLE_RETURN_SECONDS: f32 = 0.7;
@@ -1030,7 +1031,7 @@ fn settings_sidebar(state: &SettingsWindow, theme: tok::Theme, accent: rune::Col
 
     col()
         .key("settings-sidebar")
-        .w(148.0)
+        .w(184.0)
         .h_full()
         .padding(10.0)
         .gap(12.0)
@@ -1107,6 +1108,7 @@ fn settings_nav_item(
         .child(
             text(section.label(lang))
                 .grow(1.0)
+                .truncate()
                 .font(type_::LABEL)
                 .color(if selected {
                     accent
@@ -1909,6 +1911,7 @@ fn language_choices_row(
     for &language in languages {
         row = row.child(language_choice_button(
             language.key(),
+            language.native_label(),
             language.label(lang),
             language,
             selected,
@@ -1921,18 +1924,20 @@ fn language_choices_row(
 
 fn language_choice_button(
     key: &'static str,
-    label: &'static str,
+    primary: &'static str,
+    secondary: &'static str,
     language: Language,
     selected: Language,
     theme: tok::Theme,
     accent: rune::Color,
 ) -> El {
     let active = language == selected;
-    row()
+    col()
         .key(key)
         .grow(1.0)
-        .h(38.0)
+        .h(56.0)
         .center()
+        .gap(1.0)
         .radius(9.0)
         .fill(if active { accent } else { theme.control_off })
         .hover_fill(if active {
@@ -1941,16 +1946,35 @@ fn language_choice_button(
             theme.hover
         })
         .role("button")
-        .label(label)
+        .label(primary)
         .focusable(true)
         .on_press_tx(move |state: &mut SettingsWindowState, tx: &mut Tx| {
             set_language(state, tx, language)
         })
-        .child(text(label).font(type_::LABEL).color(if active {
-            rune::Color::WHITE
-        } else {
-            theme.text
-        }))
+        .child(
+            text(primary)
+                .w_full()
+                .align(Align::Center)
+                .truncate()
+                .font(LANGUAGE_TITLE)
+                .color(if active {
+                    rune::Color::WHITE
+                } else {
+                    theme.text
+                }),
+        )
+        .child(
+            text(secondary)
+                .w_full()
+                .align(Align::Center)
+                .truncate()
+                .font(type_::LABEL)
+                .color(if active {
+                    rune::Color::WHITE.alpha(0.76)
+                } else {
+                    theme.text_secondary
+                }),
+        )
 }
 
 fn set_language(state: &mut SettingsWindowState, tx: &mut Tx, language: Language) {
@@ -2175,7 +2199,7 @@ fn toggle_row(
             col()
                 .grow(1.0)
                 .gap(2.0)
-                .child(text(title).font(type_::LABEL).color(theme.text))
+                .child(text(title).truncate().font(type_::LABEL).color(theme.text))
                 .child(
                     text(description)
                         .wrap()
@@ -2225,7 +2249,7 @@ fn slider_row(spec: SliderRow) -> El {
             row()
                 .w_full()
                 .gap(8.0)
-                .child(text(title).font(type_::LABEL).color(theme.text))
+                .child(text(title).truncate().font(type_::LABEL).color(theme.text))
                 .child(
                     text(value_text)
                         .font(type_::LABEL)
@@ -2308,11 +2332,18 @@ fn action_button(
         .label(label)
         .focusable(true)
         .on_press_tx(handler)
-        .child(text(label).font(type_::LABEL).color(if primary {
-            rune::Color::WHITE
-        } else {
-            theme.text
-        }))
+        .child(
+            text(label)
+                .grow(1.0)
+                .align(Align::Center)
+                .truncate()
+                .font(type_::LABEL)
+                .color(if primary {
+                    rune::Color::WHITE
+                } else {
+                    theme.text
+                }),
+        )
 }
 
 fn model_choice_button(
@@ -2342,13 +2373,20 @@ fn model_choice_button(
         .disabled(!enabled)
         .focusable(enabled)
         .on_press(move |state: &mut SettingsWindowState| set_model_choice(state, choice))
-        .child(text(label).font(type_::LABEL).color(if active {
-            rune::Color::WHITE
-        } else if enabled {
-            theme.text
-        } else {
-            theme.text_secondary
-        }))
+        .child(
+            text(label)
+                .w_full()
+                .align(Align::Center)
+                .truncate()
+                .font(type_::LABEL)
+                .color(if active {
+                    rune::Color::WHITE
+                } else if enabled {
+                    theme.text
+                } else {
+                    theme.text_secondary
+                }),
+        )
 }
 
 fn set_model_choice(state: &mut SettingsWindowState, choice: ModelChoice) {
@@ -2900,6 +2938,34 @@ mod tests {
         runtime.touch(1, rune::TouchPhase::Ended, x, y, 0.05);
         runtime.frame(1.0 / 60.0);
         assert_eq!(runtime.state.section, SettingsSection::Input);
+    }
+
+    #[test]
+    fn language_selector_exposes_all_six_options() {
+        let settings = Settings {
+            auto_check_updates: false,
+            language: Language::English,
+            ..Settings::default()
+        };
+        let mut state = SettingsWindow::new(Shared::new(settings));
+        state.section = SettingsSection::System;
+        let mut runtime = rune::Runtime::new(
+            state,
+            settings_view,
+            (SETTINGS_WIDTH, SETTINGS_HEIGHT),
+            rune::Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        for language in Language::ALL {
+            let key = language.key();
+            assert!(
+                runtime
+                    .elements()
+                    .iter()
+                    .any(|element| element.key.as_deref() == Some(key)),
+                "missing {key}"
+            );
+        }
     }
 
     #[test]
