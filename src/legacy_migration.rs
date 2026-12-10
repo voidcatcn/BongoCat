@@ -37,17 +37,31 @@ impl MigrationResult {
                 "Migrated from the previous BongoCat: {}",
                 self.source.display()
             ),
+            Lang::ChineseTraditional => {
+                format!("已從上一代 BongoCat 遷移：{}", self.source.display())
+            }
+            Lang::Japanese => format!(
+                "以前の BongoCat から移行しました：{}",
+                self.source.display()
+            ),
+            Lang::Korean => format!(
+                "이전 BongoCat에서 마이그레이션했습니다: {}",
+                self.source.display()
+            ),
         };
         if let Some(model) = &self.imported_model {
             summary.push_str(&match lang {
                 Lang::Chinese => format!("；已导入模型 {model}"),
                 Lang::English => format!("; imported model {model}"),
+                Lang::ChineseTraditional => format!("；已匯入模型 {model}"),
+                Lang::Japanese => format!("；モデル {model} をインポートしました"),
+                Lang::Korean => format!("; 모델 {model} 가져옴"),
             });
         }
         if !self.notes.is_empty() {
             let separator = match lang {
-                Lang::Chinese => "；",
                 Lang::English => "; ",
+                Lang::Chinese | Lang::ChineseTraditional | Lang::Japanese | Lang::Korean => "；",
             };
             summary.push_str(separator);
             summary.push_str(&self.notes.join(separator));

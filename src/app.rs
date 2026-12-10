@@ -1656,41 +1656,27 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
     let language_card = card(theme)
         .key("language-card")
         .child(section_title(tr(lang, "语言", "Language"), theme))
-        .child(
-            row()
-                .key("language-choices")
-                .w_full()
-                .gap(6.0)
-                .child(language_choice_button(
-                    "language-auto",
-                    Language::Auto.label(lang),
-                    Language::Auto,
-                    state.settings.language,
-                    theme,
-                    accent,
-                ))
-                .child(language_choice_button(
-                    "language-en",
-                    Language::English.label(lang),
-                    Language::English,
-                    state.settings.language,
-                    theme,
-                    accent,
-                ))
-                .child(language_choice_button(
-                    "language-zh",
-                    Language::ChineseSimplified.label(lang),
-                    Language::ChineseSimplified,
-                    state.settings.language,
-                    theme,
-                    accent,
-                )),
-        )
+        .child(language_choices_row(
+            "language-choices-primary",
+            &Language::ALL[..3],
+            lang,
+            state.settings.language,
+            theme,
+            accent,
+        ))
+        .child(language_choices_row(
+            "language-choices-secondary",
+            &Language::ALL[3..],
+            lang,
+            state.settings.language,
+            theme,
+            accent,
+        ))
         .child(
             text(tr(
                 lang,
-                "跟随系统会根据操作系统语言自动选择英文或简体中文。",
-                "System automatically selects English or Simplified Chinese from the operating-system locale.",
+                "跟随系统会根据操作系统语言自动选择界面语言。",
+                "System automatically selects the interface language from the operating-system locale.",
             ))
             .w_full()
             .wrap()
@@ -1909,6 +1895,28 @@ fn current_model_label(state: &SettingsWindow) -> String {
             .clone()
             .unwrap_or_else(|| tr(lang, "自定义模型", "Custom model").to_owned()),
     }
+}
+
+fn language_choices_row(
+    key: &'static str,
+    languages: &[Language],
+    lang: Lang,
+    selected: Language,
+    theme: tok::Theme,
+    accent: rune::Color,
+) -> El {
+    let mut row = row().key(key).w_full().gap(6.0);
+    for &language in languages {
+        row = row.child(language_choice_button(
+            language.key(),
+            language.label(lang),
+            language,
+            selected,
+            theme,
+            accent,
+        ));
+    }
+    row
 }
 
 fn language_choice_button(

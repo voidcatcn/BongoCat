@@ -58,7 +58,7 @@ No Rust toolchain is required for prebuilt releases.
 - CPU rasterization uses multicore parallelism, transparent-layer bounds clipping, and idle-frame skipping.
 - Only the active model, background, and key-layer render resources are retained; old resources are released when switching scenes.
 - The settings page is organized into Appearance, Interaction, Input, and System sections, builds only the active section, and follows the system light/dark theme automatically.
-- The interface supports System, English, and Simplified Chinese, following the operating-system locale by default.
+- The interface supports System, English, Simplified Chinese, Traditional Chinese, Japanese, and Korean, following the operating-system locale by default.
 - System tray menu and launch-at-login support; login launches show only the cat and keep the settings window hidden.
 - Automatic or manual migration of settings, position, flip state, and the active model from the previous BongoCat version.
 - Update checks on startup; systems in China may use the `gh.meali.top` metadata mirror first and fall back to GitHub directly on failure. Release and download URLs are reconstructed from the validated version tag against the official GitHub repository.
