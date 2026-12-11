@@ -1,8 +1,14 @@
 use std::collections::HashMap;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use glam::Vec2;
 use serde_json::Value;
+
+const MAX_RIG_NODES: usize = 8192;
+const MAX_RIG_PARAMETERS: usize = 4096;
+const MAX_RIG_BINDINGS: usize = 65_536;
+const MAX_RIG_VECTOR_VALUES: usize = 4096;
+const MAX_RIG_MATRIX_VALUES: usize = 1_000_000;
 
 #[derive(Clone, Debug)]
 pub struct PartMeta {
@@ -60,15 +66,18 @@ impl Rig {
     pub fn from_payload(payload: &Value, texture_count: usize) -> Result<Self> {
         let mut parts = vec![None; texture_count];
         let mut texture_by_node = HashMap::new();
+        let mut node_count = 0usize;
         collect_nodes(
             payload
                 .get("nodes")
                 .ok_or_else(|| anyhow!("INP 缺少 nodes"))?,
             &mut parts,
             &mut texture_by_node,
-        );
+            &mut node_count,
+        )?;
 
         let mut parameters = Vec::new();
+        let mut binding_count = 0usize;
         for value in payload
             .get("param")
             .and_then(Value::as_array)
@@ -92,6 +101,10 @@ impl Rig {
                 .into_iter()
                 .flatten()
             {
+                binding_count = binding_count.saturating_add(1);
+                if binding_count > MAX_RIG_BINDINGS {
+                    bail!("INP 参数绑定数量超过上限（最大 {MAX_RIG_BINDINGS} 个）");
+                }
                 let Some(texture_id) = binding
                     .get("node")
                     .and_then(Value::as_u64)
@@ -120,6 +133,9 @@ impl Rig {
                 });
             }
 
+            if parameters.len() >= MAX_RIG_PARAMETERS {
+                bail!("INP 参数数量超过上限（最大 {MAX_RIG_PARAMETERS} 个）");
+            }
             parameters.push(Parameter {
                 name,
                 min,
@@ -190,7 +206,12 @@ fn collect_nodes(
     node: &Value,
     parts: &mut [Option<PartMeta>],
     texture_by_node: &mut HashMap<u32, usize>,
-) {
+    node_count: &mut usize,
+) -> Result<()> {
+    *node_count = node_count.saturating_add(1);
+    if *node_count > MAX_RIG_NODES {
+        bail!("INP 节点数量超过上限（最大 {MAX_RIG_NODES} 个）");
+    }
     let uuid = node.get("uuid").and_then(Value::as_u64).unwrap_or_default() as u32;
     if node.get("type").and_then(Value::as_str) == Some("Part")
         && let Some(texture_id) = node
@@ -217,8 +238,9 @@ fn collect_nodes(
         .into_iter()
         .flatten()
     {
-        collect_nodes(child, parts, texture_by_node);
+        collect_nodes(child, parts, texture_by_node, node_count)?;
     }
+    Ok(())
 }
 
 fn normalized(value: Vec2, min: Vec2, max: Vec2) -> Vec2 {
@@ -361,10 +383,14 @@ fn vec2_from(value: &Value) -> Result<Vec2> {
 }
 
 fn floats(value: &Value) -> Result<Vec<f32>> {
-    value
+    let values = value
         .as_array()
         .ok_or_else(|| anyhow!("期望数字数组"))
-        .context("解析 Inox2D 参数")?
+        .context("解析 Inox2D 参数")?;
+    if values.len() > MAX_RIG_VECTOR_VALUES {
+        bail!("INP 参数向量长度超过上限（最大 {MAX_RIG_VECTOR_VALUES} 个值）");
+    }
+    values
         .iter()
         .map(|value| {
             value
@@ -376,31 +402,38 @@ fn floats(value: &Value) -> Result<Vec<f32>> {
 }
 
 fn float_matrix(value: &Value) -> Result<Vec<Vec<f32>>> {
-    value
-        .as_array()
-        .ok_or_else(|| anyhow!("期望数字矩阵"))?
-        .iter()
-        .map(floats)
-        .collect()
+    let rows = value.as_array().ok_or_else(|| anyhow!("期望数字矩阵"))?;
+    let mut total = 0usize;
+    let mut matrix = Vec::with_capacity(rows.len());
+    for row in rows {
+        let values = floats(row)?;
+        total = total.saturating_add(values.len());
+        if total > MAX_RIG_MATRIX_VALUES {
+            bail!("INP 参数矩阵数据量超过上限（最大 {MAX_RIG_MATRIX_VALUES} 个值）");
+        }
+        matrix.push(values);
+    }
+    Ok(matrix)
 }
 
 fn vec2_matrix(value: &Value) -> Result<Vec<Vec<Vec<Vec2>>>> {
-    value
-        .as_array()
-        .ok_or_else(|| anyhow!("期望变形矩阵"))?
-        .iter()
-        .map(|row| {
-            row.as_array()
-                .ok_or_else(|| anyhow!("变形矩阵行不是数组"))?
-                .iter()
-                .map(|cell| {
-                    cell.as_array()
-                        .ok_or_else(|| anyhow!("变形单元不是数组"))?
-                        .iter()
-                        .map(vec2_from)
-                        .collect()
-                })
-                .collect()
-        })
-        .collect()
+    let rows = value.as_array().ok_or_else(|| anyhow!("期望变形矩阵"))?;
+    let mut total = 0usize;
+    let mut matrix = Vec::with_capacity(rows.len());
+    for row in rows {
+        let cells = row
+            .as_array()
+            .ok_or_else(|| anyhow!("变形矩阵行不是数组"))?;
+        let mut out_row = Vec::with_capacity(cells.len());
+        for cell in cells {
+            let values = cell.as_array().ok_or_else(|| anyhow!("变形单元不是数组"))?;
+            total = total.saturating_add(values.len());
+            if total > MAX_RIG_MATRIX_VALUES {
+                bail!("INP 变形矩阵数据量超过上限（最大 {MAX_RIG_MATRIX_VALUES} 个值）");
+            }
+            out_row.push(values.iter().map(vec2_from).collect::<Result<Vec<_>>>()?);
+        }
+        matrix.push(out_row);
+    }
+    Ok(matrix)
 }

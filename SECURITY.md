@@ -22,9 +22,14 @@ BongoCat is a desktop application that:
   portable executable.
 
 Custom models and model manifests are treated as untrusted input. Imported paths
-must remain inside the selected model directory. PNG and model files have size,
-dimension, count, and allocation limits. Model imports are staged and committed
-with rollback so a failed import does not destroy the previous model.
+must remain inside the selected model directory. ZIP extraction enforces both
+declared and actual size budgets, rejects traversal paths and Windows reserved
+names, and never creates links from archive entries. PNG files have byte,
+dimension, pixel, and decoder-allocation limits. INP payloads are checked for
+node, mesh, parameter, binding, texture-section, and vendor-section limits before
+the external parser allocates memory. MOC3 count tables are preflighted before
+Live2D conversion. Model imports are staged and committed with rollback so a
+failed import does not destroy the previous model.
 
 Typing statistics are disabled by default. When enabled, focused text is read
 only for counting, temporary text buffers are zeroized when possible, and no

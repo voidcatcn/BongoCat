@@ -59,7 +59,7 @@ pub fn load_png_file(path: &Path, label: &str) -> Result<RgbaImage> {
     decode_png_limited(&bytes, label)
 }
 
-fn path_is_unsafe(path: &Path) -> bool {
+pub(crate) fn path_is_unsafe(path: &Path) -> bool {
     if path.is_absolute()
         || path
             .components()
@@ -69,8 +69,52 @@ fn path_is_unsafe(path: &Path) -> bool {
     }
     #[cfg(windows)]
     {
-        path.components()
+        if path
+            .components()
             .any(|component| matches!(component, Component::Prefix(_)))
+        {
+            return true;
+        }
+        path.components().any(|component| {
+            let Component::Normal(name) = component else {
+                return false;
+            };
+            let name = name.to_string_lossy();
+            let trimmed = name.trim_end_matches([' ', '.']);
+            trimmed.is_empty()
+                || trimmed != name
+                || name.contains(':')
+                || matches!(
+                    trimmed
+                        .split('.')
+                        .next()
+                        .unwrap_or_default()
+                        .to_ascii_uppercase()
+                        .as_str(),
+                    "CON"
+                        | "PRN"
+                        | "AUX"
+                        | "NUL"
+                        | "COM1"
+                        | "COM2"
+                        | "COM3"
+                        | "COM4"
+                        | "COM5"
+                        | "COM6"
+                        | "COM7"
+                        | "COM8"
+                        | "COM9"
+                        | "LPT1"
+                        | "LPT2"
+                        | "LPT3"
+                        | "LPT4"
+                        | "LPT5"
+                        | "LPT6"
+                        | "LPT7"
+                        | "LPT8"
+                        | "LPT9"
+                )
+        })
     }
     #[cfg(not(windows))]
     {
@@ -127,6 +171,31 @@ mod tests {
         std::fs::write(&path, [0u8; 16]).unwrap();
         assert!(read_limited(&path, 8, "测试文件").is_err());
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn malformed_png_inputs_do_not_panic() {
+        use std::panic::catch_unwind;
+        for bytes in [
+            Vec::new(),
+            b"not a png".to_vec(),
+            vec![0x89, b'P', b'N', b'G', 0, 0, 0],
+            vec![0xff; 1024],
+        ] {
+            let result = catch_unwind(|| decode_png_limited(&bytes, "恶意 PNG"));
+            assert!(result.is_ok(), "PNG decoder panicked");
+            assert!(result.unwrap().is_err(), "invalid PNG was accepted");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_reserved_names_and_ads_are_rejected() {
+        assert!(path_is_unsafe(Path::new("CON")));
+        assert!(path_is_unsafe(Path::new("NUL.txt")));
+        assert!(path_is_unsafe(Path::new("normal.txt:stream")));
+        assert!(path_is_unsafe(Path::new("trailing.")));
+        assert!(!path_is_unsafe(Path::new("normal.png")));
     }
 
     #[test]

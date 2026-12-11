@@ -2547,6 +2547,19 @@ mod tests {
     }
 
     #[test]
+    fn mutated_inp_models_do_not_panic_in_the_renderer() {
+        use std::panic::catch_unwind;
+
+        let original = include_bytes!("../assets/models/standard.inp");
+        for offset in [0, 1, 7, 8, 9, 12, 20, 64, 128, 512, 1024, 4096, 16_384] {
+            let mut data = original.to_vec();
+            data[offset] ^= 0xff;
+            let result = catch_unwind(|| SceneBundle::new(&data));
+            assert!(result.is_ok(), "mutated INP offset {offset} panicked");
+        }
+    }
+
+    #[test]
     fn custom_inp_models_can_be_loaded_and_rendered() {
         let root = std::env::temp_dir().join(format!(
             "bongo-cat-custom-render-test-{}-{}",

@@ -18,6 +18,15 @@ const MAX_KEY_IMAGES: usize = 256;
 const MAX_KEY_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_KEY_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 4096;
+const MAX_MOC3_TOTAL_COUNTS: usize = 4_000_000;
+const MAX_MOC3_PARTS: usize = 4096;
+const MAX_MOC3_DEFORMERS: usize = 4096;
+const MAX_MOC3_ART_MESHES: usize = 16_384;
+const MAX_MOC3_PARAMETERS: usize = 4096;
+const MAX_MOC3_KEYFORMS: usize = 2_000_000;
+const MAX_MOC3_UVS: usize = 4_000_000;
+const MAX_MOC3_POSITION_INDICES: usize = 4_000_000;
+const MAX_ARCHIVE_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_ARCHIVE_FILE_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -80,6 +89,7 @@ fn import_model_file(
             _ => bail!("不支持的模型格式：请选择 .zip、.moc3、.model3.json 或 .inp"),
         };
 
+        crate::model::load_inp(&inp).context("验证自定义 Inox2D 模型失败")?;
         fs::write(staging.join("custom.inp"), inp).context("写入自定义 Inox2D 模型失败")?;
         if let Some(background) = background {
             let bytes = safe_io::read_limited(&background, MAX_PNG_BYTES, "自定义模型背景")?;
@@ -138,6 +148,13 @@ fn create_archive_extraction_directory(destination: &Path) -> Result<PathBuf> {
 fn extract_legacy_zip_model(source: &Path, extraction: &Path) -> Result<PathBuf> {
     let file =
         File::open(source).with_context(|| format!("打开 ZIP 模型包失败：{}", source.display()))?;
+    let source_size = file.metadata().context("读取 ZIP 模型包大小失败")?.len();
+    if !archive_source_size_is_allowed(source_size) {
+        bail!(
+            "ZIP 模型包文件过大（最大 {} MiB）",
+            MAX_ARCHIVE_SOURCE_BYTES / 1024 / 1024
+        );
+    }
     let mut archive = ZipArchive::new(file)
         .with_context(|| format!("解析 ZIP 模型包失败：{}", source.display()))?;
     if archive.len() > MAX_ARCHIVE_ENTRIES {
@@ -162,6 +179,9 @@ fn extract_legacy_zip_model(source: &Path, extraction: &Path) -> Result<PathBuf>
         let Some(relative) = entry.enclosed_name() else {
             bail!("ZIP 包含不安全的文件路径：{}", entry.name());
         };
+        if archive_path_is_unsafe(&relative) {
+            bail!("ZIP 包含不安全的文件路径：{}", entry.name());
+        }
         let normalized = relative.to_string_lossy().replace('\\', "/");
         let inside_model = normalized == manifest_name
             || (manifest_directory.is_empty() || normalized.starts_with(&directory_prefix));
@@ -176,8 +196,8 @@ fn extract_legacy_zip_model(source: &Path, extraction: &Path) -> Result<PathBuf>
         if size > MAX_ARCHIVE_FILE_BYTES {
             bail!("ZIP 内单个文件超过大小上限：{}", entry.name());
         }
-        total_bytes = total_bytes.saturating_add(size);
-        if total_bytes > MAX_ARCHIVE_BYTES {
+        let remaining = MAX_ARCHIVE_BYTES.saturating_sub(total_bytes);
+        if remaining == 0 {
             bail!("ZIP 解压后总大小超过上限（最大 512 MiB）");
         }
         let target = extraction.join(&relative);
@@ -187,14 +207,19 @@ fn extract_legacy_zip_model(source: &Path, extraction: &Path) -> Result<PathBuf>
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut bytes = Vec::with_capacity(size.min(MAX_ARCHIVE_FILE_BYTES) as usize);
-        entry
-            .by_ref()
-            .take(MAX_ARCHIVE_FILE_BYTES.saturating_add(1))
-            .read_to_end(&mut bytes)
-            .with_context(|| format!("解压 ZIP 文件失败：{}", entry.name()))?;
-        if bytes.len() as u64 > MAX_ARCHIVE_FILE_BYTES {
-            bail!("ZIP 内单个文件超过大小上限：{}", entry.name());
+        let entry_name = entry.name().to_owned();
+        let bytes = read_zip_entry_limited(
+            &mut entry,
+            remaining.min(MAX_ARCHIVE_FILE_BYTES),
+            &entry_name,
+        )?;
+        let actual = bytes.len() as u64;
+        if actual > MAX_ARCHIVE_FILE_BYTES {
+            bail!("ZIP 内单个文件超过大小上限：{entry_name}");
+        }
+        total_bytes = total_bytes.saturating_add(actual);
+        if total_bytes > MAX_ARCHIVE_BYTES {
+            bail!("ZIP 解压后总大小超过上限（最大 512 MiB）");
         }
         fs::write(&target, bytes)
             .with_context(|| format!("写入 ZIP 解压文件失败：{}", target.display()))?;
@@ -205,6 +230,26 @@ fn extract_legacy_zip_model(source: &Path, extraction: &Path) -> Result<PathBuf>
         bail!("ZIP 中未能解压出模型清单");
     }
     Ok(manifest)
+}
+
+fn archive_source_size_is_allowed(size: u64) -> bool {
+    size <= MAX_ARCHIVE_SOURCE_BYTES
+}
+
+fn read_zip_entry_limited(reader: &mut impl Read, limit: u64, name: &str) -> Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(limit.min(8 * 1024 * 1024) as usize);
+    reader
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("解压 ZIP 文件失败：{name}"))?;
+    if bytes.len() as u64 > limit {
+        bail!("ZIP 内文件超过大小上限：{name}");
+    }
+    Ok(bytes)
+}
+
+fn archive_path_is_unsafe(path: &Path) -> bool {
+    safe_io::path_is_unsafe(path)
 }
 
 fn select_legacy_zip_manifest(names: &[String]) -> Option<String> {
@@ -300,6 +345,59 @@ fn commit_staged_import(destination: &Path, staging: &Path) -> Result<()> {
     Ok(())
 }
 
+fn validate_moc3_layout(data: &[u8]) -> Result<()> {
+    if data.len() < 72 || &data[0..4] != b"MOC3" {
+        bail!("Live2D 模型不是有效的 MOC3 文件");
+    }
+    let big_endian = data[5] != 0;
+    let read_u32 = |offset: usize| -> Result<u32> {
+        let bytes = data
+            .get(offset..offset.saturating_add(4))
+            .ok_or_else(|| anyhow!("Live2D 模型计数表被截断"))?;
+        Ok(if big_endian {
+            u32::from_be_bytes(bytes.try_into()?)
+        } else {
+            u32::from_le_bytes(bytes.try_into()?)
+        })
+    };
+    let count_info = read_u32(0x40)? as usize;
+    let table_end = count_info
+        .checked_add(23 * 4)
+        .ok_or_else(|| anyhow!("Live2D 模型计数表长度溢出"))?;
+    if table_end > data.len() {
+        bail!("Live2D 模型计数表越界");
+    }
+    let mut counts = [0usize; 23];
+    for (index, count) in counts.iter_mut().enumerate() {
+        *count = read_u32(count_info + index * 4)? as usize;
+    }
+    let total = counts.iter().copied().fold(0usize, usize::saturating_add);
+    if total > MAX_MOC3_TOTAL_COUNTS {
+        bail!("Live2D 模型元素总量超过上限（最大 {MAX_MOC3_TOTAL_COUNTS} 个）");
+    }
+    if counts[0] > MAX_MOC3_PARTS
+        || counts[1] > MAX_MOC3_DEFORMERS
+        || counts[2] > MAX_MOC3_DEFORMERS
+        || counts[3] > MAX_MOC3_DEFORMERS
+        || counts[4] > MAX_MOC3_ART_MESHES
+        || counts[5] > MAX_MOC3_PARAMETERS
+        || counts[6] > MAX_MOC3_KEYFORMS
+        || counts[7] > MAX_MOC3_KEYFORMS
+        || counts[8] > MAX_MOC3_KEYFORMS
+        || counts[9] > MAX_MOC3_KEYFORMS
+        || counts[10] > MAX_MOC3_KEYFORMS
+        || counts[11] > MAX_MOC3_KEYFORMS
+        || counts[12] > MAX_MOC3_KEYFORMS
+        || counts[13] > MAX_MOC3_KEYFORMS
+        || counts[14] > MAX_MOC3_KEYFORMS
+        || counts[15] > MAX_MOC3_UVS
+        || counts[16] > MAX_MOC3_POSITION_INDICES
+    {
+        bail!("Live2D 模型单项数量超过上限");
+    }
+    Ok(())
+}
+
 fn convert_live2d(source: &Path, name: &str) -> Result<(Vec<u8>, Option<PathBuf>)> {
     let manifest = find_manifest_for_moc(source)?;
     convert_with_manifest(source, &manifest, name)
@@ -343,6 +441,7 @@ fn convert_with_manifest(
     }
 
     let moc_bytes = safe_io::read_limited(moc_path, MAX_MODEL_BYTES, "Live2D 模型")?;
+    validate_moc3_layout(&moc_bytes)?;
     let moc = Moc3::parse(&moc_bytes).map_err(|error| anyhow!("解析 Live2D 模型失败：{error}"))?;
     let mut model = Model::new(&moc);
     model.hide_default_hidden(moc_path);
@@ -597,6 +696,51 @@ mod tests {
     }
 
     #[test]
+    fn archive_entry_reader_enforces_actual_size_limit() {
+        let mut input = std::io::Cursor::new(vec![0u8; 9]);
+        assert!(read_zip_entry_limited(&mut input, 8, "bomb.bin").is_err());
+    }
+
+    #[test]
+    fn archive_source_size_boundary_is_enforced() {
+        assert!(archive_source_size_is_allowed(MAX_ARCHIVE_SOURCE_BYTES));
+        assert!(!archive_source_size_is_allowed(
+            MAX_ARCHIVE_SOURCE_BYTES + 1
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn archive_reserved_names_are_rejected() {
+        assert!(archive_path_is_unsafe(Path::new("CON")));
+        assert!(archive_path_is_unsafe(Path::new("NUL.txt")));
+        assert!(archive_path_is_unsafe(Path::new("file.png:stream")));
+        assert!(!archive_path_is_unsafe(Path::new("safe.png")));
+    }
+
+    #[test]
+    fn zip_path_traversal_is_rejected() {
+        use std::io::Write;
+        use zip::CompressionMethod;
+        use zip::write::SimpleFileOptions;
+
+        let root = temp_root("zip-traversal");
+        std::fs::create_dir_all(&root).unwrap();
+        let archive = root.join("malicious.zip");
+        let file = std::fs::File::create(&archive).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        writer.start_file("../escape.model3.json", options).unwrap();
+        writer.write_all(b"{}").unwrap();
+        writer.finish().unwrap();
+
+        let destination = root.join("models");
+        assert!(import_model(&archive, &destination).is_err());
+        assert!(!root.join("escape.model3.json").exists());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn imports_previous_key_artwork_with_the_model() {
         let root = temp_root("key-images");
         let source_directory = root.join("source");
@@ -656,6 +800,33 @@ mod tests {
         assert!(import_model(&invalid, &destination).is_err());
         assert_eq!(std::fs::read(&existing).unwrap(), b"previous model");
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn malformed_moc3_inputs_do_not_panic() {
+        use std::panic::catch_unwind;
+
+        let cases = [
+            Vec::new(),
+            b"MOC3".to_vec(),
+            vec![0u8; 72],
+            [b"MOC3".as_slice(), &[5u8, 0], &vec![0u8; 70][..]].concat(),
+        ];
+        for (index, data) in cases.into_iter().enumerate() {
+            let result = catch_unwind(|| Moc3::parse(&data));
+            assert!(result.is_ok(), "malformed MOC3 case {index} panicked");
+        }
+    }
+
+    #[test]
+    fn moc3_count_preflight_rejects_huge_counts() {
+        let mut data = vec![0u8; 72 + 23 * 4];
+        data[0..4].copy_from_slice(b"MOC3");
+        data[4] = 5;
+        data[5] = 0;
+        data[0x40..0x44].copy_from_slice(&72u32.to_le_bytes());
+        data[72..76].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(validate_moc3_layout(&data).is_err());
     }
 
     #[test]
