@@ -12,6 +12,7 @@ mod input;
 mod key_images;
 mod legacy_migration;
 mod model;
+mod model_library;
 mod platform_memory;
 mod render;
 mod rig;

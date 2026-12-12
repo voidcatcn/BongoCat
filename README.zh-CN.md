@@ -40,7 +40,7 @@
 - 全局监听键盘、鼠标和手柄，并自动切换对应场景。
 - 按住键盘或手柄按键时显示上一代 `left-keys` / `right-keys` 爪子图层。
 - 默认每只手显示最近按键，也可切换为按按下顺序叠加显示全部按键。
-- 可手动锁定自动、标准、键盘、手柄或自定义模型。
+- 可手动锁定自动、标准、键盘、手柄或任意已导入模型。
 - 键盘、鼠标、手柄可独立启停，忽略某类设备时会立即清理其按住状态。
 - 猫咪大小可在 10%–300% 之间调整，渲染帧率可限制在 10–144 FPS。
 - 渲染精度可在 50%–200% 之间调整；小尺寸模型默认超采样，减少锯齿。
@@ -155,13 +155,15 @@ New-Item -ItemType File -Name portable
 
 `.moc3` / `.model3.json` 会在后台转换为 Inox2D 模型。请在完整模型包中选择 `.moc3` 或 `.model3.json`；纹理、`cdi3.json`、`physics3.json` 等 sidecar 文件需要保留在原目录。
 
-导入后的运行文件保存在：
+每次导入会保存到独立模型目录。设置页会列出已导入模型，可切换和删除；旧的单槽 `models/custom.inp` 布局仍会兼容识别。
 
 ```text
-%APPDATA%\BongoCat\models\custom.inp
-%APPDATA%\BongoCat\models\custom-background.png
-%APPDATA%\BongoCat\models\key-images\left\*.png
-%APPDATA%\BongoCat\models\key-images\right\*.png
+%APPDATA%\BongoCat\models\model-<名称>-<时间戳>\
+  custom.inp
+  custom-background.png
+  key-images\left\*.png
+  key-images\right\*.png
+  model.json
 ```
 
 上一代目录中的以下资源会被自动读取：

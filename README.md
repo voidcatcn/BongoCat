@@ -40,7 +40,7 @@ No Rust toolchain is required for prebuilt releases.
 - Listens globally for keyboard, mouse, and gamepad input and switches to the matching scene automatically.
 - Shows the legacy `left-keys` / `right-keys` paw layers while keyboard or gamepad buttons are held.
 - Displays the most recent key on each hand by default, with an optional mode that stacks every pressed key in press order.
-- Supports manually locking the scene to Auto, Standard, Keyboard, Gamepad, or a custom model.
+- Supports manually locking the scene to Auto, Standard, Keyboard, Gamepad, or any imported model.
 - Keyboard, mouse, and gamepad input can be enabled or disabled independently; disabling an input source immediately clears its held-key state.
 - Adjustable cat size from 10% to 300% and a render frame-rate limit from 10 to 144 FPS.
 - Adjustable render quality from 50% to 200%; small models use supersampling by default to reduce aliasing.
@@ -155,13 +155,15 @@ Click **Import Model** in the settings page. Supported formats:
 
 `.moc3` / `.model3.json` files are converted to Inox2D models in the background. Select the `.moc3` or `.model3.json` file from a complete model package; textures, `cdi3.json`, `physics3.json`, and other sidecar files must remain in their original directory.
 
-Imported runtime files are stored at:
+Each import is stored in its own directory. Imported models are listed in the settings page and can be switched or deleted; the old single-slot `models/custom.inp` layout is still recognized.
 
 ```text
-%APPDATA%\BongoCat\models\custom.inp
-%APPDATA%\BongoCat\models\custom-background.png
-%APPDATA%\BongoCat\models\key-images\left\*.png
-%APPDATA%\BongoCat\models\key-images\right\*.png
+%APPDATA%\BongoCat\models\model-<name>-<timestamp>\
+  custom.inp
+  custom-background.png
+  key-images\left\*.png
+  key-images\right\*.png
+  model.json
 ```
 
 The following resources are read automatically from the legacy directory:

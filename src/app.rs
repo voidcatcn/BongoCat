@@ -15,10 +15,11 @@ use crate::autostart;
 use crate::cache_policy::ResourceBudget;
 use crate::config::{
     MAX_FPS, MAX_RENDER_QUALITY, MAX_RESOURCE_BUDGET, MAX_SCALE, MIN_FPS, MIN_RENDER_QUALITY,
-    MIN_RESOURCE_BUDGET, MIN_SCALE, ModelChoice, Settings, models_dir,
+    MIN_RESOURCE_BUDGET, MIN_SCALE, ModelChoice, Settings,
 };
 use crate::i18n::{Lang, Language, tr};
 use crate::importer;
+use crate::model_library::{self, ModelEntry};
 use crate::render::{CatRenderer, SceneKind, VisualState};
 use crate::shared::{InputKind, KeyOverlay, Shared};
 use crate::update::{self, UpdateInfo};
@@ -783,6 +784,7 @@ pub struct SettingsWindow {
     typing_total_characters: u64,
     import_receiver: Option<Receiver<Result<importer::ImportResult, String>>>,
     import_status: Option<String>,
+    pending_delete: Option<PathBuf>,
     update_receiver: Option<Receiver<Result<Option<UpdateInfo>, String>>>,
     update_status: UpdateStatus,
     update_info: Option<UpdateInfo>,
@@ -810,6 +812,7 @@ impl SettingsWindow {
             typing_total_characters,
             import_receiver: None,
             import_status: None,
+            pending_delete: None,
             update_receiver: None,
             update_status: UpdateStatus::Idle,
             update_info: None,
@@ -1118,6 +1121,184 @@ fn settings_nav_item(
         )
 }
 
+fn model_library_card(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -> El {
+    let lang = state.lang();
+    let entries = model_library::list();
+    let mut card = card(theme).key("model-library-card").child(section_title(
+        tr(lang, "已导入模型", "Imported Models"),
+        theme,
+    ));
+    if entries.is_empty() {
+        return card.child(
+            text(tr(
+                lang,
+                "还没有导入模型。导入后会在这里管理、切换和删除。",
+                "No imported models yet. Imported models appear here for switching and deletion.",
+            ))
+            .w_full()
+            .wrap()
+            .font(type_::LABEL)
+            .color(theme.text_secondary),
+        );
+    }
+    for (index, entry) in entries.into_iter().enumerate() {
+        let selected = state
+            .settings
+            .custom_model_path
+            .as_ref()
+            .is_some_and(|path| path == &entry.inp_path);
+        let pending = state
+            .pending_delete
+            .as_ref()
+            .is_some_and(|path| path == &entry.inp_path);
+        card = card.child(model_library_row(
+            index, entry, selected, pending, lang, theme, accent,
+        ));
+    }
+    card
+}
+
+fn model_library_row(
+    index: usize,
+    entry: ModelEntry,
+    selected: bool,
+    pending: bool,
+    lang: Lang,
+    theme: tok::Theme,
+    accent: rune::Color,
+) -> El {
+    let display_name = if entry.directory.is_none() && entry.name == "Imported model" {
+        tr(lang, "导入的模型", "Imported model").to_owned()
+    } else {
+        entry.name.clone()
+    };
+    let select_entry = entry.clone();
+    let delete_entry = entry.clone();
+    let select_label = if selected {
+        tr(lang, "已使用", "Selected")
+    } else {
+        tr(lang, "使用", "Use")
+    };
+    let delete_label = if pending {
+        tr(lang, "确认删除", "Confirm")
+    } else {
+        tr(lang, "删除", "Delete")
+    };
+    row()
+        .key(format!("model-library-{index}"))
+        .w_full()
+        .min_h(42.0)
+        .center_y()
+        .gap(8.0)
+        .child(el().size(6.0, 6.0).radius(3.0).fill(if selected {
+            accent
+        } else {
+            theme.control_track
+        }))
+        .child(
+            text(display_name)
+                .grow(1.0)
+                .truncate()
+                .font(type_::LABEL)
+                .color(theme.text),
+        )
+        .child(library_action_button(
+            format!("model-use-{index}"),
+            select_label,
+            selected,
+            theme,
+            accent,
+            move |state| select_model_entry(state, select_entry.clone()),
+        ))
+        .child(library_action_button(
+            format!("model-delete-{index}"),
+            delete_label,
+            pending,
+            theme,
+            accent,
+            move |state| request_delete_model(state, delete_entry.clone()),
+        ))
+}
+
+fn library_action_button<F>(
+    key: String,
+    label: &'static str,
+    active: bool,
+    theme: tok::Theme,
+    accent: rune::Color,
+    action: F,
+) -> El
+where
+    F: Fn(&mut SettingsWindowState) + 'static,
+{
+    row()
+        .key(key)
+        .h(30.0)
+        .px(12.0)
+        .center()
+        .radius(8.0)
+        .fill(if active { accent } else { theme.control_off })
+        .hover_fill(if active {
+            accent.alpha(0.88)
+        } else {
+            theme.hover
+        })
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .on_press(move |state| action(state))
+        .child(text(label).font(type_::LABEL).color(if active {
+            rune::Color::WHITE
+        } else {
+            theme.text
+        }))
+}
+
+fn select_model_entry(state: &mut SettingsWindowState, entry: ModelEntry) {
+    state.settings.custom_model_path = Some(entry.inp_path);
+    state.settings.custom_model_name = Some(entry.name);
+    state.settings.model_choice = ModelChoice::Custom;
+    state.pending_delete = None;
+    sync_settings(state);
+    persist(state);
+}
+
+fn request_delete_model(state: &mut SettingsWindowState, entry: ModelEntry) {
+    let lang = state.lang();
+    if state.pending_delete.as_ref() != Some(&entry.inp_path) {
+        state.pending_delete = Some(entry.inp_path.clone());
+        state.import_status =
+            Some(tr(lang, "再次点击删除确认", "Click Delete again to confirm").to_owned());
+        return;
+    }
+
+    match model_library::delete(&entry) {
+        Ok(()) => {
+            if state.settings.custom_model_path.as_ref() == Some(&entry.inp_path) {
+                state.settings.custom_model_path = None;
+                state.settings.custom_model_name = None;
+                state.settings.model_choice = ModelChoice::Auto;
+            }
+            state.pending_delete = None;
+            state.import_status = Some(if lang == Lang::Chinese {
+                format!("已删除：{}", entry.name)
+            } else {
+                format!("Deleted: {}", entry.name)
+            });
+            sync_settings(state);
+            persist(state);
+        }
+        Err(error) => {
+            state.pending_delete = None;
+            state.import_status = Some(if lang == Lang::Chinese {
+                format!("删除失败：{error:#}")
+            } else {
+                format!("Delete failed: {error:#}")
+            });
+        }
+    }
+}
+
 fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -> El {
     let lang = state.lang();
     let importing = state.import_receiver.is_some();
@@ -1375,6 +1556,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         .w_full()
         .gap(12.0)
         .child(model_card)
+        .child(model_library_card(state, theme, accent))
         .child(display_card)
         .child(performance_card)
         .child(resource_card)
@@ -2549,12 +2731,10 @@ fn start_import(state: &mut SettingsWindowState, _tx: &mut Tx) {
     let (sender, receiver) = mpsc::channel();
     state.import_receiver = Some(receiver);
     state.import_status = Some(tr(lang, "正在转换模型…", "Converting model…").to_owned());
-    let destination = models_dir();
     let spawn = thread::Builder::new()
         .name("bongo-model-import".to_owned())
         .spawn(move || {
-            let result =
-                importer::import_model(&path, &destination).map_err(|error| format!("{error:#}"));
+            let result = model_library::import(&path).map_err(|error| format!("{error:#}"));
             let _ = sender.send(result);
         });
     if let Err(error) = spawn {
