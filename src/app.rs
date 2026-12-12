@@ -1069,7 +1069,7 @@ fn settings_sidebar(state: &SettingsWindow, theme: tok::Theme, accent: rune::Col
                         "{} FPS · {}% {}",
                         state.settings.fps_limit,
                         state.settings.render_quality,
-                        tr(lang, "质量", "quality")
+                        tr(lang, "渲染质量", "quality")
                     ))
                     .font(type_::LABEL)
                     .color(theme.text_secondary),
@@ -1444,7 +1444,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         ))
         .child(toggle_row(
             "flip-vertical",
-            tr(lang, "垂直旋转", "Vertical Flip"),
+            tr(lang, "垂直翻转", "Vertical Flip"),
             tr(
                 lang,
                 "猫咪、背景与按键图层一起上下翻转",
@@ -1473,7 +1473,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         }))
         .child(slider_row(SliderRow {
             key: "render-quality-slider",
-            title: tr(lang, "渲染精度", "Render Quality"),
+            title: tr(lang, "渲染质量", "Render Quality"),
             value_text: format!("{}%", state.settings.render_quality),
             value: (state
                 .settings
@@ -1487,7 +1487,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
             on_commit: persist,
         }))
         .child(
-            text(tr(lang, "降低帧率或渲染精度可减少 CPU 与 GPU 占用；空闲时不会持续重绘。", "Lower the frame rate or render quality to reduce CPU and GPU usage; idle frames are not redrawn continuously."))
+            text(tr(lang, "降低帧率或渲染质量可减少 CPU 与 GPU 占用；空闲时不会持续重绘。", "Lower the frame rate or render quality to reduce CPU and GPU usage; idle frames are not redrawn continuously."))
                 .w_full()
                 .wrap()
                 .font(type_::LABEL)
@@ -1761,7 +1761,7 @@ fn input_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) ->
         .child(section_title(tr(lang, "按键反馈", "Key Feedback"), theme))
         .child(toggle_row(
             "show-all-keys",
-            tr(lang, "显示全部按住按键", "Show All Held Keys"),
+            tr(lang, "显示所有按下的按键", "Show All Held Keys"),
             tr(lang, "关闭时每只猫爪只显示最后按下的按键", "When disabled, each paw shows only the most recently pressed key"),
             state.settings.show_all_pressed_keys,
             ToggleField::ShowAllKeys,
@@ -1867,7 +1867,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
         .child(
             toggle_row(
                 "autostart",
-                tr(lang, "开机自动启动", "Launch at Login"),
+                tr(lang, "登录时自动启动", "Launch at Login"),
                 if autostart_available {
                     tr(
                         lang,
@@ -1933,7 +1933,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
                         .grow(1.0)
                         .gap(2.0)
                         .child(
-                            text(format!("{session_characters} {}", tr(lang, "字", "chars")))
+                            text(format!("{session_characters} {}", tr(lang, "字符", "chars")))
                                 .font(APP_TITLE)
                                 .color(theme.text),
                         )
@@ -1948,7 +1948,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
                         .grow(1.0)
                         .gap(2.0)
                         .child(
-                            text(format!("{total_characters} {}", tr(lang, "字", "chars")))
+                            text(format!("{total_characters} {}", tr(lang, "字符", "chars")))
                                 .font(APP_TITLE)
                                 .color(theme.text),
                         )

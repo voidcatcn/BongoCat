@@ -216,8 +216,8 @@ pub fn migrate(
         notes.push(
             tr(
                 lang,
-                "模型封面与行为覆盖需在新版重新设置",
-                "Model covers and behavior overrides must be set again in the new version",
+                "模型缩略图与行为覆盖需在新版重新设置",
+                "Model thumbnails and behavior overrides must be set again in the new version",
             )
             .to_owned(),
         );
