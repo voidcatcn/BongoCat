@@ -1855,18 +1855,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
             state.settings.language,
             theme,
             accent,
-        ))
-        .child(
-            text(tr(
-                lang,
-                "跟随系统会根据操作系统语言自动选择界面语言。",
-                "System automatically selects the interface language from the operating-system locale.",
-            ))
-            .w_full()
-            .wrap()
-            .font(type_::LABEL)
-            .color(theme.text_secondary),
-        );
+        ));
 
     let autostart_available = !crate::config::portable_mode();
     let startup_card = card(theme)
@@ -2060,8 +2049,8 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
         .key("system-page")
         .w_full()
         .gap(12.0)
-        .child(language_card)
         .child(startup_card)
+        .child(language_card)
         .child(typing_card)
         .child(migration_card)
 }
@@ -3145,6 +3134,57 @@ mod tests {
                     .any(|element| element.key.as_deref() == Some(key)),
                 "missing {key}"
             );
+        }
+    }
+
+    #[test]
+    fn system_page_keeps_autostart_visible_in_every_language() {
+        for language in [
+            Language::English,
+            Language::ChineseSimplified,
+            Language::ChineseTraditional,
+            Language::Japanese,
+            Language::Korean,
+        ] {
+            let settings = Settings {
+                auto_check_updates: false,
+                language,
+                ..Settings::default()
+            };
+            let mut state = SettingsWindow::new(Shared::new(settings));
+            state.section = SettingsSection::System;
+            let mut runtime = rune::Runtime::new(
+                state,
+                settings_view,
+                (SETTINGS_WIDTH, SETTINGS_HEIGHT),
+                rune::Env::new(false, 1.0),
+            );
+            runtime.frame(0.0);
+            let elements = runtime.elements();
+            let autostart = elements
+                .iter()
+                .find(|element| element.key.as_deref() == Some("autostart"))
+                .unwrap_or_else(|| panic!("autostart control missing for {language:?}"));
+            let viewport = elements
+                .iter()
+                .find(|element| element.key.as_deref() == Some("settings-page-system"))
+                .expect("system viewport");
+            assert!(
+                autostart.rect[1] + autostart.rect[3] <= viewport.rect[1] + viewport.rect[3] + 1.0,
+                "autostart is below the initial viewport for {language:?}: {:?} vs {:?}",
+                autostart.rect,
+                viewport.rect
+            );
+            for element in elements {
+                let right = element.rect[0] + element.rect[2];
+                assert!(
+                    right <= SETTINGS_WIDTH + 1.0,
+                    "element overflows width for {language:?}: key={:?} path={} rect={:?}",
+                    element.key,
+                    element.path,
+                    element.rect
+                );
+            }
         }
     }
 
