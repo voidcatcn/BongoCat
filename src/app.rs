@@ -1267,8 +1267,14 @@ fn request_delete_model(state: &mut SettingsWindowState, entry: ModelEntry) {
     let lang = state.lang();
     if state.pending_delete.as_ref() != Some(&entry.inp_path) {
         state.pending_delete = Some(entry.inp_path.clone());
-        state.import_status =
-            Some(tr(lang, "再次点击删除确认", "Click Delete again to confirm").to_owned());
+        state.import_status = Some(
+            tr(
+                lang,
+                "再次点击“删除”以确认",
+                "Click Delete again to confirm",
+            )
+            .to_owned(),
+        );
         return;
     }
 
@@ -1319,7 +1325,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
     });
     let model_card = card(theme)
         .key("model-card")
-        .child(section_title(tr(lang, "模型来源", "Model Source"), theme))
+        .child(section_title(tr(lang, "模型选择", "Model Source"), theme))
         .child(
             row()
                 .key("model-choices")
@@ -2058,7 +2064,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
 fn current_model_label(state: &SettingsWindow) -> String {
     let lang = state.lang();
     match state.settings.model_choice {
-        ModelChoice::Auto => tr(lang, "自动匹配模型", "Auto model").to_owned(),
+        ModelChoice::Auto => tr(lang, "自动选择模型", "Auto model").to_owned(),
         ModelChoice::Standard => tr(lang, "标准模型", "Standard model").to_owned(),
         ModelChoice::Keyboard => tr(lang, "键盘模型", "Keyboard model").to_owned(),
         ModelChoice::Gamepad => tr(lang, "手柄模型", "Gamepad model").to_owned(),
