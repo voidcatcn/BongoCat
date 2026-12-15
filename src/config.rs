@@ -16,9 +16,18 @@ pub const MIN_RENDER_QUALITY: u32 = 50;
 pub const MAX_RENDER_QUALITY: u32 = 200;
 pub const MIN_RESOURCE_BUDGET: u32 = 1;
 pub const MAX_RESOURCE_BUDGET: u32 = 100;
+pub const MAX_ACTION_API_APP_NAME_CHARS: usize = 80;
+pub const MAX_ACTION_API_AUTHORIZATIONS: usize = 32;
 const DEFAULT_RENDER_QUALITY: u32 = 100;
 const DEFAULT_RESOURCE_BUDGET: u32 = 100;
 const DEFAULT_FPS: u32 = 30;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ActionApiAuthorization {
+    pub app: String,
+    pub token_hash: String,
+}
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -65,6 +74,8 @@ pub struct Settings {
     pub auto_check_updates: bool,
     pub typing_characters: u64,
     pub typing_stats_enabled: bool,
+    pub action_api_enabled: bool,
+    pub action_api_authorizations: Vec<ActionApiAuthorization>,
     pub language: Language,
     pub legacy_migration_version: u32,
 }
@@ -103,6 +114,8 @@ impl Default for Settings {
             auto_check_updates: true,
             typing_characters: 0,
             typing_stats_enabled: false,
+            action_api_enabled: true,
+            action_api_authorizations: Vec::new(),
             language: Language::Auto,
             legacy_migration_version: 0,
         }
@@ -165,6 +178,30 @@ impl Settings {
             .gpu_budget_percent
             .clamp(MIN_RESOURCE_BUDGET, MAX_RESOURCE_BUDGET);
         self.gamepad_dead_zone = self.gamepad_dead_zone.clamp(0.0, 0.9);
+        self.action_api_authorizations.retain_mut(|authorization| {
+            authorization.app = authorization
+                .app
+                .chars()
+                .filter(|character| !character.is_control())
+                .take(MAX_ACTION_API_APP_NAME_CHARS)
+                .collect::<String>()
+                .trim()
+                .to_owned();
+            authorization.token_hash = authorization.token_hash.trim().to_ascii_lowercase();
+            !authorization.app.is_empty()
+                && authorization.token_hash.len() == 64
+                && authorization
+                    .token_hash
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+        });
+        let excess = self
+            .action_api_authorizations
+            .len()
+            .saturating_sub(MAX_ACTION_API_AUTHORIZATIONS);
+        if excess > 0 {
+            self.action_api_authorizations.drain(..excess);
+        }
         if self.model_choice == ModelChoice::Custom
             && !self
                 .custom_model_path
@@ -344,5 +381,51 @@ mod tests {
         assert_eq!(settings.ram_budget_percent, DEFAULT_RESOURCE_BUDGET);
         assert_eq!(settings.gpu_budget_percent, DEFAULT_RESOURCE_BUDGET);
         assert_eq!(settings.language, Language::Auto);
+        assert!(settings.action_api_enabled);
+        assert!(settings.action_api_authorizations.is_empty());
+    }
+
+    #[test]
+    fn action_api_authorizations_are_sanitized_and_hashes_are_strict() {
+        let valid_hash = "A".repeat(64);
+        let mut settings = Settings {
+            action_api_authorizations: vec![
+                ActionApiAuthorization {
+                    app: "  App\u{7} Name  ".to_owned(),
+                    token_hash: format!("  {valid_hash}  "),
+                },
+                ActionApiAuthorization {
+                    app: "Invalid hash".to_owned(),
+                    token_hash: "deadbeef".to_owned(),
+                },
+                ActionApiAuthorization {
+                    app: "\u{1}\u{2}".to_owned(),
+                    token_hash: "b".repeat(64),
+                },
+            ],
+            ..Settings::default()
+        };
+        settings.clamp();
+        assert_eq!(settings.action_api_authorizations.len(), 1);
+        let authorization = &settings.action_api_authorizations[0];
+        assert_eq!(authorization.app, "App Name");
+        assert_eq!(authorization.token_hash, "a".repeat(64));
+
+        let mut many = Settings {
+            action_api_authorizations: (0..40)
+                .map(|index| ActionApiAuthorization {
+                    app: format!("App {index}"),
+                    token_hash: "b".repeat(64),
+                })
+                .collect(),
+            ..Settings::default()
+        };
+        many.clamp();
+        assert_eq!(
+            many.action_api_authorizations.len(),
+            MAX_ACTION_API_AUTHORIZATIONS
+        );
+        assert_eq!(many.action_api_authorizations.first().unwrap().app, "App 8");
+        assert_eq!(many.action_api_authorizations.last().unwrap().app, "App 39");
     }
 }

@@ -1,6 +1,7 @@
 #![deny(unsafe_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod action_api;
 mod app;
 mod autostart;
 mod cache_policy;
@@ -62,6 +63,7 @@ fn main() {
     if !rune::is_headless() {
         autostart::sync_shared(&shared);
         input::spawn(shared.clone());
+        action_api::spawn(shared.clone());
     }
     let _tray: Option<tray::AppTray> = if rune::is_headless() {
         None

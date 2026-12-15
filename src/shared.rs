@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rune::WindowHandle;
 
@@ -51,6 +52,32 @@ pub struct KeyOverlay {
     pub side: KeySide,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ApiAction {
+    Wave,
+    Look { x: f32, y: f32 },
+    Paw(KeySide),
+    Typing(KeySide),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ApiActionState {
+    action: ApiAction,
+    expires: Instant,
+}
+
+#[derive(Debug)]
+pub enum ApiAuthDecision {
+    Approved { token: String },
+    Denied,
+}
+
+pub struct PendingApiAuth {
+    pub id: u64,
+    pub app: String,
+    pub decision: SyncSender<ApiAuthDecision>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct HeldKey {
     asset: &'static str,
@@ -96,6 +123,9 @@ pub struct Shared {
     pet_visible: AtomicBool,
     quit_requested: AtomicBool,
     pressed: Mutex<HashMap<ControlId, HeldKey>>,
+    api_action: Mutex<Option<ApiActionState>>,
+    api_auth_counter: AtomicU64,
+    pending_api_auth: Mutex<Option<PendingApiAuth>>,
 
     press_sequence: AtomicU64,
     typing_characters_total: AtomicU64,
@@ -146,6 +176,9 @@ impl Shared {
             pet_visible: AtomicBool::new(true),
             quit_requested: AtomicBool::new(false),
             pressed: Mutex::new(HashMap::new()),
+            api_action: Mutex::new(None),
+            api_auth_counter: AtomicU64::new(0),
+            pending_api_auth: Mutex::new(None),
 
             press_sequence: AtomicU64::new(0),
             typing_characters_total: AtomicU64::new(typing_characters),
@@ -219,6 +252,17 @@ impl Shared {
             self.clear_held(InputKind::Gamepad);
             self.set_gamepad_sticks((0.0, 0.0), (0.0, 0.0));
             self.clear_last_input(InputKind::Gamepad);
+        }
+
+        if !settings.action_api_enabled {
+            let had_action = lock(&self.api_action).take().is_some();
+            let pending = lock(&self.pending_api_auth).take();
+            if let Some(pending) = pending {
+                let _ = pending.decision.send(ApiAuthDecision::Denied);
+            }
+            if had_action {
+                self.wake_pet();
+            }
         }
 
         self.settings_version.fetch_add(1, Ordering::Release);
@@ -401,6 +445,95 @@ impl Shared {
             push_unique(&mut overlays, key.side, key.asset);
         }
         overlays
+    }
+
+    pub fn set_api_action(&self, action: ApiAction, duration_ms: u64) {
+        let duration_ms = duration_ms.clamp(50, 60_000);
+        *lock(&self.api_action) = Some(ApiActionState {
+            action,
+            expires: Instant::now() + Duration::from_millis(duration_ms),
+        });
+        self.wake_pet();
+    }
+
+    pub fn clear_api_action(&self) {
+        let changed = lock(&self.api_action).take().is_some();
+        if changed {
+            self.wake_pet();
+        }
+    }
+
+    pub fn api_action(&self) -> Option<ApiAction> {
+        let mut guard = lock(&self.api_action);
+        match guard.as_ref() {
+            Some(state) if state.expires > Instant::now() => Some(state.action),
+            Some(_) => {
+                *guard = None;
+                None
+            }
+            None => None,
+        }
+    }
+
+    pub fn api_action_remaining(&self) -> Option<Duration> {
+        let now = Instant::now();
+        lock(&self.api_action)
+            .as_ref()
+            .filter(|state| state.expires > now)
+            .map(|state| state.expires - now)
+    }
+
+    pub fn release_api_action(&self, action: ApiAction) -> bool {
+        let mut guard = lock(&self.api_action);
+        if guard
+            .as_ref()
+            .is_some_and(|state| state.expires > Instant::now() && state.action == action)
+        {
+            *guard = None;
+            drop(guard);
+            self.wake_pet();
+            return true;
+        }
+        false
+    }
+
+    pub fn register_pending_api_auth(
+        &self,
+        app: String,
+        decision: SyncSender<ApiAuthDecision>,
+    ) -> Option<u64> {
+        let mut guard = lock(&self.pending_api_auth);
+        if guard.is_some() {
+            return None;
+        }
+        let id = self.api_auth_counter.fetch_add(1, Ordering::Relaxed) + 1;
+        *guard = Some(PendingApiAuth { id, app, decision });
+        Some(id)
+    }
+
+    pub fn pending_api_auth(&self) -> Option<(u64, String)> {
+        lock(&self.pending_api_auth)
+            .as_ref()
+            .map(|pending| (pending.id, pending.app.clone()))
+    }
+
+    pub fn resolve_pending_api_auth(&self, id: u64, decision: ApiAuthDecision) -> bool {
+        let pending = {
+            let mut guard = lock(&self.pending_api_auth);
+            if guard.as_ref().is_some_and(|pending| pending.id == id) {
+                guard.take()
+            } else {
+                None
+            }
+        };
+        pending.is_some_and(|pending| pending.decision.send(decision).is_ok())
+    }
+
+    pub fn clear_pending_api_auth(&self, id: u64) {
+        let mut guard = lock(&self.pending_api_auth);
+        if guard.as_ref().is_some_and(|pending| pending.id == id) {
+            *guard = None;
+        }
     }
 
     fn clear_held(&self, kind: InputKind) {
@@ -809,5 +942,42 @@ mod tests {
         shared.update_settings(|settings| settings.ignore_keyboard = true);
         assert!(shared.pressed_overlays(true).is_empty());
         assert!(!shared.input_allowed(InputKind::Keyboard));
+    }
+
+    #[test]
+    fn api_actions_release_only_matching_overrides_and_expire() {
+        let shared = Shared::new(Settings::default());
+        shared.set_api_action(ApiAction::Typing(KeySide::Right), 1_000);
+        assert!(!shared.release_api_action(ApiAction::Paw(KeySide::Left)));
+        assert_eq!(shared.api_action(), Some(ApiAction::Typing(KeySide::Right)));
+        assert!(shared.api_action_remaining().is_some());
+        assert!(shared.release_api_action(ApiAction::Typing(KeySide::Right)));
+        assert_eq!(shared.api_action(), None);
+
+        *lock(&shared.api_action) = Some(ApiActionState {
+            action: ApiAction::Wave,
+            expires: Instant::now() - Duration::from_millis(1),
+        });
+        assert_eq!(shared.api_action(), None);
+        assert!(shared.api_action_remaining().is_none());
+    }
+
+    #[test]
+    fn disabling_the_api_clears_actions_and_denies_pending_authorization() {
+        let shared = Shared::new(Settings::default());
+        shared.set_api_action(ApiAction::Wave, 1_000);
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        shared
+            .register_pending_api_auth("Test App".to_owned(), sender)
+            .expect("pending request");
+
+        shared.update_settings(|settings| settings.action_api_enabled = false);
+
+        assert_eq!(shared.api_action(), None);
+        assert!(shared.pending_api_auth().is_none());
+        assert!(matches!(
+            receiver.recv().expect("decision"),
+            ApiAuthDecision::Denied
+        ));
     }
 }

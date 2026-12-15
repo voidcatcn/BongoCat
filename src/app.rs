@@ -21,7 +21,7 @@ use crate::i18n::{Lang, Language, tr};
 use crate::importer;
 use crate::model_library::{self, ModelEntry};
 use crate::render::{CatRenderer, SceneKind, VisualState};
-use crate::shared::{InputKind, KeyOverlay, Shared};
+use crate::shared::{ApiAction, InputKind, KeyOverlay, Shared};
 use crate::update::{self, UpdateInfo};
 
 pub const PET_BASE_WIDTH: f32 = 612.0;
@@ -173,6 +173,42 @@ fn should_return_to_idle(
         && !left_held
         && !right_held
         && idle_seconds >= INPUT_IDLE_RETURN_SECONDS
+}
+
+fn apply_api_visual(
+    action: Option<ApiAction>,
+    fallback_input: InputKind,
+    paws: &mut (f32, f32),
+    keyboard: &mut (f32, f32),
+    wave: &mut f32,
+) -> (InputKind, Option<glam::Vec2>) {
+    let Some(action) = action else {
+        return (fallback_input, None);
+    };
+    match action {
+        ApiAction::Wave => {
+            *wave = 1.0;
+            (InputKind::Idle, None)
+        }
+        ApiAction::Look { x, y } => (
+            InputKind::Pointer,
+            Some(glam::Vec2::new(x.clamp(-1.0, 1.0), y.clamp(-1.0, 1.0))),
+        ),
+        ApiAction::Paw(side) => {
+            match side {
+                crate::shared::KeySide::Left => paws.0 = 1.0,
+                crate::shared::KeySide::Right => paws.1 = 1.0,
+            }
+            (InputKind::Pointer, None)
+        }
+        ApiAction::Typing(side) => {
+            match side {
+                crate::shared::KeySide::Left => keyboard.0 = 1.0,
+                crate::shared::KeySide::Right => keyboard.1 = 1.0,
+            }
+            (InputKind::Keyboard, None)
+        }
+    }
 }
 
 fn pointer_from_bounds(mouse_x: i32, mouse_y: i32, bounds: ((i32, i32), (u32, u32))) -> glam::Vec2 {
@@ -494,12 +530,32 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
         .map(|paws| paws.1)
         .unwrap_or(keyboard_right_held as u8 as f32);
 
-    let scene = SceneKind::from_choice(state.settings.model_choice, input_kind);
+    let mut paws = (left_paw, right_paw);
+    let mut keyboard_paws = (keyboard_left, keyboard_right);
+    let mut wave = state.debug_wave.unwrap_or(0.0);
+    let api_action = state.shared.api_action();
+    let (scene_input, api_pointer) = apply_api_visual(
+        api_action,
+        input_kind,
+        &mut paws,
+        &mut keyboard_paws,
+        &mut wave,
+    );
+    let left_paw = paws.0;
+    let right_paw = paws.1;
+    let keyboard_left = keyboard_paws.0;
+    let keyboard_right = keyboard_paws.1;
+
+    let scene = SceneKind::from_choice(state.settings.model_choice, scene_input);
     let (left_stick, right_stick) = state.shared.gamepad_sticks();
     let left_target = glam::Vec2::new(left_stick.0, left_stick.1);
     let right_target = glam::Vec2::new(right_stick.0, right_stick.1);
     let smoothing = 1.0 - (-dt * 10.0).exp();
-    state.pointer += (pointer - state.pointer) * smoothing;
+    if let Some(api_pointer) = api_pointer {
+        state.pointer = api_pointer;
+    } else {
+        state.pointer += (pointer - state.pointer) * smoothing;
+    }
     state.left_stick += (left_target - state.left_stick) * smoothing;
     state.right_stick += (right_target - state.right_stick) * smoothing;
 
@@ -516,7 +572,6 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
     let overlays = state
         .shared
         .pressed_overlays(state.settings.show_all_pressed_keys);
-    let wave = state.debug_wave.unwrap_or(0.0);
     let visual = VisualState {
         scene,
         left_paw,
@@ -590,7 +645,7 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
             Err(error) => eprintln!("渲染猫咪失败: {error:#}"),
         }
     }
-    tx.wake_after(if should_render {
+    let mut wake_after = if should_render {
         if draw_now {
             Duration::from_secs_f64(interval)
         } else {
@@ -599,7 +654,11 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
         }
     } else {
         Duration::from_millis(250)
-    });
+    };
+    if let Some(remaining) = state.shared.api_action_remaining() {
+        wake_after = wake_after.min(remaining.saturating_add(Duration::from_millis(16)));
+    }
+    tx.wake_after(wake_after);
     ui_changed
 }
 
@@ -748,8 +807,8 @@ impl SettingsSection {
             ),
             Self::System => tr(
                 lang,
-                "管理开机启动、更新、旧版迁移与配置文件。",
-                "Manage startup, updates, legacy migration, and configuration files.",
+                "管理开机启动、更新、本地动作 API、旧版迁移与配置文件。",
+                "Manage startup, updates, the local action API, legacy migration, and configuration files.",
             ),
         }
     }
@@ -789,6 +848,8 @@ pub struct SettingsWindow {
     update_status: UpdateStatus,
     update_info: Option<UpdateInfo>,
     system_status: Option<String>,
+    pending_api_auth: Option<(u64, String)>,
+    api_status: Option<String>,
     legacy_available: bool,
     section: SettingsSection,
     icon: rune::Pixels,
@@ -803,6 +864,12 @@ impl SettingsWindow {
         let settings = shared.settings();
         let status = shared.last_input();
         let (typing_session_characters, typing_total_characters) = shared.typing_stats();
+        let pending_api_auth = shared.pending_api_auth();
+        let section = if pending_api_auth.is_some() {
+            SettingsSection::System
+        } else {
+            SettingsSection::default()
+        };
         let mut state = Self {
             shared,
             settings,
@@ -817,8 +884,10 @@ impl SettingsWindow {
             update_status: UpdateStatus::Idle,
             update_info: None,
             system_status: None,
+            pending_api_auth,
+            api_status: None,
             legacy_available: crate::legacy_migration::detect().is_some(),
-            section: SettingsSection::default(),
+            section,
             icon: rendered_icon_pixels(),
         };
         if state.settings.auto_check_updates && !rune::is_headless() {
@@ -2051,14 +2120,309 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
             .color(theme.text_secondary),
         );
 
-    col()
-        .key("system-page")
-        .w_full()
-        .gap(12.0)
-        .child(startup_card)
+    let mut page = col().key("system-page").w_full().gap(12.0);
+    if let Some((_, app)) = state.pending_api_auth.as_ref() {
+        page = page.child(api_authorization_card(app, lang, theme, accent));
+    }
+    page.child(startup_card)
         .child(language_card)
+        .child(action_api_card(state, theme, accent))
         .child(typing_card)
         .child(migration_card)
+}
+
+fn pending_api_request_text(lang: Lang, app: &str) -> String {
+    match lang {
+        Lang::English => format!("“{app}” requested permission to control BongoCat actions."),
+        Lang::Chinese => format!("“{app}” 请求控制 BongoCat 的猫咪动作。"),
+        Lang::ChineseTraditional => format!("「{app}」要求控制 BongoCat 的貓咪動作。"),
+        Lang::Japanese => {
+            format!("「{app}」が BongoCat の猫アクションを制御する権限を要求しています。")
+        }
+        Lang::Korean => format!("“{app}”에서 BongoCat의 고양이 동작을 제어할 권한을 요청했습니다."),
+    }
+}
+
+fn api_authorization_card(app: &str, lang: Lang, theme: tok::Theme, accent: rune::Color) -> El {
+    card(theme)
+        .key("action-api-authorization-card")
+        .child(section_title(
+            tr(lang, "待授权请求", "Pending Authorization Request"),
+            theme,
+        ))
+        .child(
+            text(pending_api_request_text(lang, app))
+                .w_full()
+                .wrap()
+                .font(type_::LABEL)
+                .color(theme.text),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(
+                    action_button(
+                        "action-api-allow",
+                        tr(lang, "允许", "Allow"),
+                        true,
+                        theme,
+                        accent,
+                        approve_pending_api_authorization,
+                    )
+                    .grow(1.0),
+                )
+                .child(
+                    action_button(
+                        "action-api-deny",
+                        tr(lang, "拒绝", "Deny"),
+                        false,
+                        theme,
+                        accent,
+                        deny_pending_api_authorization,
+                    )
+                    .grow(1.0),
+                ),
+        )
+}
+
+fn action_api_card(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -> El {
+    let lang = state.lang();
+    let enabled = state.settings.action_api_enabled;
+    let mut card = card(theme)
+        .key("action-api-card")
+        .child(section_title(
+            tr(lang, "第三方动作 API", "Third-Party Action API"),
+            theme,
+        ))
+        .child(toggle_row(
+            "action-api-enabled",
+            tr(lang, "启用动作 API", "Enable Action API"),
+            tr(
+                lang,
+                "仅接受本机连接。每个应用都必须先在此处获得批准，才能发送动作。",
+                "Only local connections are accepted. Every app must be approved here before it can send actions.",
+            ),
+            enabled,
+            ToggleField::ActionApi,
+            theme,
+            accent,
+        ))
+        .child(
+            text(format!(
+                "{}: {}",
+                tr(lang, "接口地址", "Endpoint"),
+                crate::action_api::LISTEN_ADDR
+            ))
+            .w_full()
+            .wrap()
+            .font(type_::LABEL)
+            .color(theme.text),
+        )
+        .child(
+            text(tr(
+                lang,
+                "允许已授权的本地应用通过仅限本机的 HTTP API 控制猫咪动作。",
+                "Allow authorized local apps to control the cat through a loopback-only HTTP API.",
+            ))
+            .w_full()
+            .wrap()
+            .font(type_::LABEL)
+            .color(theme.text_secondary),
+        )
+        .child(
+            text(tr(
+                lang,
+                "应用应先向 /v1/authorize 发送 POST 请求并等待本窗口批准；完整说明见 docs/action-api.zh-CN.md。",
+                "Apps should POST to /v1/authorize and wait for approval in this window; see docs/action-api.md for the full guide.",
+            ))
+            .w_full()
+            .wrap()
+            .font(type_::LABEL)
+            .color(theme.text_secondary),
+        );
+
+    if enabled && !crate::action_api::is_running() {
+        card = card.child(
+            text(tr(
+                lang,
+                "服务不可用，端口可能已被占用。",
+                "Service unavailable; the port may already be in use.",
+            ))
+            .w_full()
+            .wrap()
+            .font(type_::LABEL)
+            .color(theme.text_secondary),
+        );
+    }
+
+    card = card.child(section_title(
+        tr(lang, "已授权应用", "Authorized Apps"),
+        theme,
+    ));
+    let authorizations = &state.settings.action_api_authorizations;
+    if authorizations.is_empty() {
+        card = card.child(
+            text(tr(
+                lang,
+                "尚未授权第三方应用",
+                "No third-party apps authorized",
+            ))
+            .w_full()
+            .wrap()
+            .font(type_::LABEL)
+            .color(theme.text_secondary),
+        );
+    } else {
+        for (index, authorization) in authorizations.iter().enumerate() {
+            let app = authorization.app.clone();
+            card = card.child(
+                row()
+                    .key(format!("action-api-app-{index}"))
+                    .w_full()
+                    .min_h(38.0)
+                    .center_y()
+                    .gap(8.0)
+                    .child(el().size(6.0, 6.0).radius(3.0).fill(accent))
+                    .child(
+                        text(authorization.app.clone())
+                            .grow(1.0)
+                            .truncate()
+                            .font(type_::LABEL)
+                            .color(theme.text),
+                    )
+                    .child(api_action_button(
+                        format!("action-api-revoke-{index}"),
+                        tr(lang, "撤销", "Revoke"),
+                        theme,
+                        accent,
+                        move |state, tx| revoke_api_app(state, tx, app.clone()),
+                    )),
+            );
+        }
+    }
+
+    if let Some(status) = state.api_status.as_ref() {
+        card = card.child(
+            text(status.clone())
+                .w_full()
+                .wrap()
+                .font(type_::LABEL)
+                .color(theme.text_secondary),
+        );
+    }
+    card
+}
+
+fn api_action_button<F>(
+    key: String,
+    label: &'static str,
+    theme: tok::Theme,
+    accent: rune::Color,
+    action: F,
+) -> El
+where
+    F: Fn(&mut SettingsWindowState, &mut Tx) + 'static,
+{
+    row()
+        .key(key)
+        .h(30.0)
+        .px(12.0)
+        .center()
+        .radius(8.0)
+        .fill(theme.control_off)
+        .hover_fill(theme.hover)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .on_press_tx(move |state: &mut SettingsWindowState, tx: &mut Tx| action(state, tx))
+        .child(text(label).font(type_::LABEL).color(accent).truncate())
+}
+
+fn refresh_api_settings(state: &mut SettingsWindowState) {
+    state.settings = state.shared.settings();
+    state.settings_version = state.shared.settings_version();
+}
+
+fn approve_pending_api_authorization(state: &mut SettingsWindowState, tx: &mut Tx) {
+    let lang = state.lang();
+    let Some((id, app)) = state.pending_api_auth.clone() else {
+        return;
+    };
+    match crate::action_api::approve_pending(&state.shared, id, &app) {
+        Ok(()) => {
+            refresh_api_settings(state);
+            state.pending_api_auth = None;
+            state.api_status = Some(tr(lang, "已保存授权", "Authorization saved").to_owned());
+        }
+        Err(error) => {
+            eprintln!("批准第三方应用授权失败: {error:#}");
+            state.pending_api_auth = state.shared.pending_api_auth();
+            state.api_status = Some(if state.pending_api_auth.is_none() {
+                tr(
+                    lang,
+                    "授权请求已失效",
+                    "Authorization request is no longer available",
+                )
+                .to_owned()
+            } else {
+                tr(
+                    lang,
+                    "无法更新授权。请检查配置文件权限后重试。",
+                    "Could not update authorization. Check the configuration file permissions and try again.",
+                )
+                .to_owned()
+            });
+        }
+    }
+    tx.instant();
+}
+
+fn deny_pending_api_authorization(state: &mut SettingsWindowState, tx: &mut Tx) {
+    let lang = state.lang();
+    let Some((id, _)) = state.pending_api_auth.take() else {
+        return;
+    };
+    let denied = crate::action_api::deny_pending(&state.shared, id);
+    state.api_status = Some(
+        tr(
+            lang,
+            if denied {
+                "已拒绝授权请求"
+            } else {
+                "授权请求已失效"
+            },
+            if denied {
+                "Authorization request denied"
+            } else {
+                "Authorization request is no longer available"
+            },
+        )
+        .to_owned(),
+    );
+    tx.instant();
+}
+
+fn revoke_api_app(state: &mut SettingsWindowState, tx: &mut Tx, app: String) {
+    let lang = state.lang();
+    match crate::action_api::revoke_app(&state.shared, &app) {
+        Ok(()) => {
+            refresh_api_settings(state);
+            state.api_status = Some(tr(lang, "已撤销授权", "Authorization revoked").to_owned());
+        }
+        Err(error) => {
+            eprintln!("撤销第三方应用授权失败: {error:#}");
+            state.api_status = Some(
+                tr(
+                    lang,
+                    "无法更新授权。请检查配置文件权限后重试。",
+                    "Could not update authorization. Check the configuration file permissions and try again.",
+                )
+                .to_owned(),
+            );
+        }
+    }
+    tx.instant();
 }
 
 fn current_model_label(state: &SettingsWindow) -> String {
@@ -2195,6 +2559,16 @@ fn settings_poll(state: &mut SettingsWindow, _now: f64, tx: &mut Tx) -> bool {
     {
         state.typing_session_characters = typing_session_characters;
         state.typing_total_characters = typing_total_characters;
+        changed = true;
+    }
+    let pending_api_auth = state.shared.pending_api_auth();
+    if state.pending_api_auth != pending_api_auth {
+        let became_pending = state.pending_api_auth.is_none() && pending_api_auth.is_some();
+        state.pending_api_auth = pending_api_auth;
+        if became_pending {
+            state.section = SettingsSection::System;
+            state.shared.show_settings();
+        }
         changed = true;
     }
 
@@ -2336,6 +2710,7 @@ enum ToggleField {
     Autostart,
     AutoCheckUpdates,
     TypingStats,
+    ActionApi,
 }
 
 fn toggle_row(
@@ -2829,6 +3204,13 @@ fn toggle_field(state: &mut SettingsWindowState, field: ToggleField) {
             sync_settings(state);
             persist(state);
         }
+        ToggleField::ActionApi => {
+            state.settings.action_api_enabled = !state.settings.action_api_enabled;
+            sync_settings(state);
+            persist(state);
+            state.pending_api_auth = state.shared.pending_api_auth();
+            state.api_status = None;
+        }
         ToggleField::AutoCheckUpdates => {
             state.settings.auto_check_updates = !state.settings.auto_check_updates;
             sync_settings(state);
@@ -3055,7 +3437,9 @@ pub fn build_windows(
     .on_close_request(settings_close_request)
     .on_created(move |window| {
         settings_state.attach_settings_window(window);
-        if start_hidden {
+        if settings_state.pending_api_auth().is_some() {
+            settings_state.show_settings();
+        } else if start_hidden {
             settings_state.hide_settings();
         }
     });
@@ -3167,6 +3551,12 @@ mod tests {
             );
             runtime.frame(0.0);
             let elements = runtime.elements();
+            assert!(
+                elements
+                    .iter()
+                    .any(|element| element.key.as_deref() == Some("action-api-enabled")),
+                "action API control missing for {language:?}"
+            );
             let autostart = elements
                 .iter()
                 .find(|element| element.key.as_deref() == Some("autostart"))
@@ -3192,6 +3582,92 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn api_visual_overrides_drive_expected_pet_actions() {
+        let mut paws = (0.2, 0.3);
+        let mut keyboard = (0.4, 0.5);
+        let mut wave = 0.0;
+        let (input, pointer) = apply_api_visual(
+            None,
+            InputKind::Keyboard,
+            &mut paws,
+            &mut keyboard,
+            &mut wave,
+        );
+        assert_eq!(input, InputKind::Keyboard);
+        assert!(pointer.is_none());
+        assert_eq!(paws, (0.2, 0.3));
+        assert_eq!(keyboard, (0.4, 0.5));
+
+        let (input, pointer) = apply_api_visual(
+            Some(ApiAction::Wave),
+            InputKind::Pointer,
+            &mut paws,
+            &mut keyboard,
+            &mut wave,
+        );
+        assert_eq!(input, InputKind::Idle);
+        assert!(pointer.is_none());
+        assert_eq!(wave, 1.0);
+
+        let (input, pointer) = apply_api_visual(
+            Some(ApiAction::Look { x: 0.25, y: -0.5 }),
+            InputKind::Idle,
+            &mut paws,
+            &mut keyboard,
+            &mut wave,
+        );
+        assert_eq!(input, InputKind::Pointer);
+        let pointer = pointer.expect("look pointer");
+        assert!((pointer.x - 0.25).abs() < 1e-6);
+        assert!((pointer.y + 0.5).abs() < 1e-6);
+
+        let (input, pointer) = apply_api_visual(
+            Some(ApiAction::Paw(crate::shared::KeySide::Left)),
+            InputKind::Keyboard,
+            &mut paws,
+            &mut keyboard,
+            &mut wave,
+        );
+        assert_eq!(input, InputKind::Pointer);
+        assert!(pointer.is_none());
+        assert_eq!(paws, (1.0, 0.3));
+
+        let (input, pointer) = apply_api_visual(
+            Some(ApiAction::Typing(crate::shared::KeySide::Right)),
+            InputKind::Pointer,
+            &mut paws,
+            &mut keyboard,
+            &mut wave,
+        );
+        assert_eq!(input, InputKind::Keyboard);
+        assert!(pointer.is_none());
+        assert_eq!(keyboard, (0.4, 1.0));
+    }
+
+    #[test]
+    fn pending_api_authorization_card_exposes_allow_and_deny() {
+        let shared = Shared::new(Settings {
+            auto_check_updates: false,
+            ..Settings::default()
+        });
+        let (sender, _receiver) = mpsc::sync_channel(1);
+        shared
+            .register_pending_api_auth("Test App".to_owned(), sender)
+            .expect("pending authorization");
+        let state = SettingsWindow::new(shared);
+        assert_eq!(state.section, SettingsSection::System);
+        let mut runtime = rune::Runtime::new(
+            state,
+            settings_view,
+            (SETTINGS_WIDTH, SETTINGS_HEIGHT),
+            rune::Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        assert!(runtime.find("action-api-allow").is_some());
+        assert!(runtime.find("action-api-deny").is_some());
     }
 
     #[test]

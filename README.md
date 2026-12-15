@@ -65,6 +65,7 @@ No Rust toolchain is required for prebuilt releases.
 - App, window, and tray icons are rendered from the existing Inox2D model in a waving pose rather than hand-drawn artwork.
 - Imports custom `.inp` models, legacy Live2D `.moc3` / `.model3.json` packages, and complete legacy BongoCat ZIP skin packages.
 - Importing a legacy model also copies its `resources/left-keys` and `resources/right-keys` key layers.
+- A loopback-only Action API lets approved third-party apps trigger wave, look, paw, typing, and reset actions. Every app must be approved in Settings, tokens are stored only as BLAKE3 hashes, and the full contract is documented in the [Action API guide](docs/action-api.md).
 
 The settings layout stays minimal and follows the system light/dark theme automatically:
 
@@ -96,13 +97,19 @@ The first build fetches and compiles Rune at a pinned Git revision, so it takes 
 | Settings → Appearance & Model | Model switching, import, size, opacity, mirroring, and render performance |
 | Settings → Interaction | Movement Mode, always-on-top, mouse axes, hover fade, and idle hiding |
 | Settings → Input Devices | Keyboard / mouse / gamepad toggles, key stacking, and gamepad dead zone |
-| Settings → System | Launch at login, updates, legacy migration, and config file location |
+| Settings → System | Launch at login, updates, third-party Action API, typing statistics, legacy migration, and config file location |
 
 In normal mode, settings and position are saved to:
 
 ```text
 %APPDATA%\BongoCat\settings.json
 ```
+
+## Action API
+
+BongoCat exposes a loopback-only JSON API at `http://127.0.0.1:47831`. Third-party apps must request authorization; approval happens manually in **Settings → System → Third-Party Action API**, and each approved app receives a Bearer token whose hash is stored locally. The API only triggers visual cat actions and never executes commands or exposes input content.
+
+See [Action API documentation](docs/action-api.md) for the full authorization flow, endpoints, action parameters, examples, limits, and error codes. A [Chinese version](docs/action-api.zh-CN.md) is also available.
 
 ## Portable Mode
 
@@ -213,7 +220,8 @@ Both the legacy gamepad layer names `LeftTrigger` / `LeftTrigger2` and the curre
 
 - `src/app.rs`: Rune multi-window handling, settings page, dragging, fading, idle hiding, mirroring, and model-import state.
 - `src/input.rs`: `rdev` global keyboard/mouse hooks, `gilrs` gamepad polling, device toggles, shortcuts, and dead zones.
-- `src/shared.rs`: cross-thread settings, held-key sets, activity timestamps, window visibility, and quit requests.
+- `src/action_api.rs`: loopback-only HTTP Action API, manual app authorization, hashed Bearer tokens, action validation, and request limits.
+- `src/shared.rs`: cross-thread settings, held-key sets, API action overrides and pending authorizations, activity timestamps, window visibility, and quit requests.
 - `src/tray.rs`: Rune system tray menu and rendered icon.
 - `src/icon.rs`: PNG / ICO icon generation from the Inox2D waving pose.
 - `src/autostart.rs`: launch-at-login management through `auto-launch`.

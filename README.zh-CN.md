@@ -65,6 +65,7 @@
 - 应用、窗口与托盘图标由现有 Inox2D 模型渲染为挥手姿态，不使用手绘图标。
 - 支持导入自定义 `.inp`、上一代 Live2D `.moc3` / `.model3.json` 模型包，以及完整的上一代 BongoCat ZIP 皮肤包。
 - 导入上一代模型时，会一并复制 `resources/left-keys`、`resources/right-keys` 按键图层。
+- 提供仅限本机的动作 API，允许经过用户批准的第三方应用控制挥手、视线、猫爪、打字和重置动作。每个应用都必须在设置页手动批准，配置只保存令牌的 BLAKE3 哈希；完整协议见 [动作 API 文档](docs/action-api.zh-CN.md)。
 
 设置页布局保持简洁，颜色自动跟随系统浅色 / 深色主题：
 
@@ -96,13 +97,19 @@ cargo run --bin bongo-cat --release
 | 设置 → 外观与模型 | 模型切换、导入、大小、透明度、镜像与渲染性能 |
 | 设置 → 交互行为 | 移动模式、置顶、鼠标轴向、悬停淡出与待机隐藏 |
 | 设置 → 输入设备 | 键盘 / 鼠标 / 手柄开关、按键叠加和手柄死区 |
-| 设置 → 系统维护 | 自启动、更新、上一代迁移和配置文件位置 |
+| 设置 → 系统维护 | 自启动、更新、第三方动作 API、打字统计、上一代迁移和配置文件位置 |
 
 普通模式会把设置与位置保存到：
 
 ```text
 %APPDATA%\BongoCat\settings.json
 ```
+
+## 动作 API
+
+BongoCat 在 `http://127.0.0.1:47831` 提供仅限本机回环访问的 JSON 动作 API。第三方应用必须先申请授权，由用户在 **设置 → 系统维护 → 第三方动作 API** 中手动批准；批准后应用会获得 Bearer 令牌，BongoCat 只保存令牌哈希。该 API 只控制猫咪的视觉动作，不会执行命令，也不会暴露输入内容。
+
+完整授权流程、接口、动作参数、示例、限制与错误码见 [动作 API 文档](docs/action-api.zh-CN.md)，另提供 [英文版](docs/action-api.md)。
 
 ## 便携模式
 
@@ -213,7 +220,8 @@ resources/right-keys/*.png
 
 - `src/app.rs`：Rune 多窗口、设置页、拖动、淡出、待机隐藏、镜像和模型导入状态。
 - `src/input.rs`：`rdev` 全局键鼠监听、`gilrs` 手柄轮询、设备开关、快捷键和死区。
-- `src/shared.rs`：跨线程设置、按住按键集合、活动时间、窗口显隐与退出请求。
+- `src/action_api.rs`：仅限本机的 HTTP 动作 API、手动应用授权、哈希 Bearer 令牌、参数校验和请求限制。
+- `src/shared.rs`：跨线程设置、按住按键集合、API 动作覆盖与待处理授权、活动时间、窗口显隐与退出请求。
 - `src/tray.rs`：Rune 系统托盘菜单和渲染图标。
 - `src/icon.rs`：从 Inox2D 挥手姿态生成 PNG / ICO 图标。
 - `src/autostart.rs`：通过 `auto-launch` 管理登录启动。

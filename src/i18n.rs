@@ -228,7 +228,7 @@ translations! {
     "Legacy BongoCat data detected; use the button above to migrate" => ("偵測到上一代 BongoCat 資料，點擊上方按鈕遷移", "以前の BongoCat データを検出しました。上のボタンから移行してください", "이전 BongoCat 데이터를 감지했습니다. 위 버튼을 눌러 마이그레이션하세요"),
     "Legacy migration is complete; run again to overwrite current settings" => ("上一代遷移已完成，可再次執行以覆寫目前設定", "以前のバージョンからの移行は完了しています。再実行すると現在の設定を上書きします", "이전 버전 마이그레이션이 완료되었습니다. 다시 실행하면 현재 설정을 덮어씁니다"),
     "Lower the frame rate or render quality to reduce CPU and GPU usage; idle frames are not redrawn continuously." => ("降低影格率或渲染品質可減少 CPU 與 GPU 使用率；閒置時不會持續重繪。", "フレームレートや描画品質を下げると CPU と GPU の使用量を削減できます。アイドル時は継続的に再描画しません。", "프레임률이나 렌더링 품질을 낮추면 CPU 및 GPU 사용량을 줄일 수 있습니다. 대기 중에는 계속 다시 그리지 않습니다."),
-    "Manage startup, updates, legacy migration, and configuration files." => ("管理開機啟動、更新、舊版遷移與設定檔。", "起動、アップデート、旧バージョンからの移行、設定ファイルを管理します。", "시작, 업데이트, 이전 버전 마이그레이션 및 설정 파일을 관리합니다."),
+    "Manage startup, updates, the local action API, legacy migration, and configuration files." => ("管理開機啟動、更新、本機動作 API、舊版遷移與設定檔。", "起動、アップデート、ローカル動作 API、旧バージョンからの移行、設定ファイルを管理します。", "시작, 업데이트, 로컬 동작 API, 이전 버전 마이그레이션 및 설정 파일을 관리합니다."),
     "Memory Budget" => ("記憶體預算", "メモリ予算", "메모리 예산"),
     "Migrate from Legacy BongoCat" => ("從上一代 BongoCat 遷移", "以前の BongoCat から移行", "이전 BongoCat에서 마이그레이션"),
     "Migration & Storage" => ("遷移與儲存", "移行と保存", "마이그레이션 및 저장"),
@@ -290,6 +290,25 @@ translations! {
     "Korean" => ("韓文", "韓国語", "한국어"),
     "Simplified Chinese" => ("簡體中文", "簡体字中国語", "중국어 간체"),
     "Traditional Chinese" => ("繁體中文", "繁体字中国語", "중국어 번체"),
+    // Third-party action API
+    "Allow" => ("允許", "許可", "허용"),
+    "Allow authorized local apps to control the cat through a loopback-only HTTP API." => ("允許已授權的本機應用程式透過僅限本機回送的 HTTP API 控制貓咪。", "承認済みのローカルアプリが、ループバック専用の HTTP API で猫を操作できるようにします。", "승인된 로컬 앱이 루프백 전용 HTTP API로 고양이를 제어할 수 있게 허용합니다."),
+    "Apps should POST to /v1/authorize and wait for approval in this window; see docs/action-api.md for the full guide." => ("應用程式應向 /v1/authorize 傳送 POST 請求，並在此視窗等待核准；完整說明請見 docs/action-api.md。", "アプリは /v1/authorize に POST し、このウィンドウで承認を待つ必要があります。詳しい手順は docs/action-api.md を参照してください。", "앱은 /v1/authorize에 POST 요청을 보낸 뒤 이 창에서 승인을 기다려야 합니다. 전체 안내는 docs/action-api.md를 참고하세요."),
+    "Authorization request denied" => ("已拒絕授權請求", "承認リクエストを拒否しました", "승인 요청을 거부했습니다"),
+    "Authorization request is no longer available" => ("授權請求已失效", "承認リクエストは無効になりました", "승인 요청이 더 이상 유효하지 않습니다"),
+    "Authorization revoked" => ("授權已撤銷", "承認を取り消しました", "권한이 취소되었습니다"),
+    "Authorization saved" => ("授權已儲存", "承認を保存しました", "권한이 저장되었습니다"),
+    "Authorized Apps" => ("已授權應用程式", "承認済みアプリ", "승인된 앱"),
+    "Could not update authorization. Check the configuration file permissions and try again." => ("無法更新授權。請檢查設定檔權限後再試。", "承認を更新できませんでした。設定ファイルの権限を確認して、もう一度お試しください。", "권한을 업데이트할 수 없습니다. 설정 파일 권한을 확인한 뒤 다시 시도하세요."),
+    "Deny" => ("拒絕", "拒否", "거부"),
+    "Enable Action API" => ("啟用動作 API", "動作 API を有効にする", "동작 API 사용"),
+    "Endpoint" => ("端點位址", "エンドポイント", "엔드포인트"),
+    "No third-party apps authorized" => ("尚未授權任何第三方應用程式", "承認済みのサードパーティアプリはありません", "승인된 서드파티 앱이 없습니다"),
+    "Only local connections are accepted. Every app must be approved here before it can send actions." => ("僅接受本機連線。每個應用程式都必須先在此處獲得核准，才能傳送動作。", "ローカル接続のみを受け付けます。各アプリはアクションを送信する前に、ここで承認される必要があります。", "로컬 연결만 허용됩니다. 모든 앱은 동작을 보내기 전에 여기에서 승인을 받아야 합니다."),
+    "Pending Authorization Request" => ("待授權請求", "承認待ちのリクエスト", "승인 대기 중인 요청"),
+    "Revoke" => ("撤銷", "取り消す", "취소"),
+    "Service unavailable; the port may already be in use." => ("服務無法使用，連接埠可能已被佔用。", "サービスを利用できません。ポートが既に使用されている可能性があります。", "서비스를 사용할 수 없습니다. 포트가 이미 사용 중일 수 있습니다."),
+    "Third-Party Action API" => ("第三方動作 API", "サードパーティ動作 API", "서드파티 동작 API"),
 }
 
 #[cfg(test)]
@@ -347,6 +366,34 @@ mod tests {
         assert_eq!(
             tr(Lang::Korean, "渲染质量", "Render Quality"),
             "렌더링 품질"
+        );
+    }
+
+    #[test]
+    fn action_api_terms_use_hand_written_localizations() {
+        assert_eq!(
+            tr(
+                Lang::ChineseTraditional,
+                "第三方动作 API",
+                "Third-Party Action API"
+            ),
+            "第三方動作 API"
+        );
+        assert_eq!(
+            tr(
+                Lang::Japanese,
+                "待授权请求",
+                "Pending Authorization Request"
+            ),
+            "承認待ちのリクエスト"
+        );
+        assert_eq!(
+            tr(
+                Lang::Korean,
+                "尚未授权第三方应用",
+                "No third-party apps authorized"
+            ),
+            "승인된 서드파티 앱이 없습니다"
         );
     }
 
