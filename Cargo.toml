@@ -25,7 +25,7 @@ rune = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ureq = { version = "2.12", features = ["json"] }
-zip = { version = "2.6", default-features = false, features = ["deflate"] }
+zip = { version = "9.0", default-features = false, features = ["deflate"] }
 sys-locale = "0.3"
 zeroize = "1.9"
 
