@@ -1,0 +1,710 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-21T20:56:30+08:00",
+  "title": "Design System: BongoCat for Rust",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Velvet Rose",
+        "canonical": "oklch(56% 0.18 357)",
+        "tonalRamp": [
+          "#19030b",
+          "#420e26",
+          "#711d43",
+          "#a32d62",
+          "#ca5184",
+          "#e183a6",
+          "#f7b3ca",
+          "#ffe3ef"
+        ]
+      },
+      "primary-hover": {
+        "role": "primary",
+        "displayName": "Velvet Rose Hover",
+        "canonical": "oklch(50% 0.18 357)",
+        "tonalRamp": [
+          "#19030b",
+          "#420e26",
+          "#711d43",
+          "#a32d62",
+          "#ca5184",
+          "#e183a6",
+          "#f7b3ca",
+          "#ffe3ef"
+        ]
+      },
+      "primary-press": {
+        "role": "primary",
+        "displayName": "Velvet Rose Press",
+        "canonical": "oklch(46% 0.17 357)",
+        "tonalRamp": [
+          "#18040b",
+          "#411026",
+          "#6f2043",
+          "#a03262",
+          "#c65584",
+          "#df85a6",
+          "#f4b4ca",
+          "#ffe3ef"
+        ]
+      },
+      "accent-light": {
+        "role": "accent",
+        "displayName": "Signal Rose Light",
+        "canonical": "oklch(62% 0.19 357)",
+        "tonalRamp": [
+          "#1a030b",
+          "#440c26",
+          "#731943",
+          "#a62763",
+          "#cd4d84",
+          "#e481a6",
+          "#f9b2ca",
+          "#ffe2ef"
+        ]
+      },
+      "accent-dark": {
+        "role": "accent",
+        "displayName": "Signal Rose Dark",
+        "canonical": "oklch(68% 0.19 357)",
+        "tonalRamp": [
+          "#1a030b",
+          "#440c26",
+          "#731943",
+          "#a62763",
+          "#cd4d84",
+          "#e481a6",
+          "#f9b2ca",
+          "#ffe2ef"
+        ]
+      },
+      "accent-tint-light": {
+        "role": "accent",
+        "displayName": "Signal Rose Wash Light",
+        "canonical": "oklch(62% 0.19 357 / 10%)",
+        "tonalRamp": [
+          "#1a030b",
+          "#440c26",
+          "#731943",
+          "#a62763",
+          "#cd4d84",
+          "#e481a6",
+          "#f9b2ca",
+          "#ffe2ef"
+        ]
+      },
+      "accent-tint-dark": {
+        "role": "accent",
+        "displayName": "Signal Rose Wash Dark",
+        "canonical": "oklch(68% 0.19 357 / 10%)",
+        "tonalRamp": [
+          "#1a030b",
+          "#440c26",
+          "#731943",
+          "#a62763",
+          "#cd4d84",
+          "#e481a6",
+          "#f9b2ca",
+          "#ffe2ef"
+        ]
+      },
+      "danger": {
+        "role": "danger",
+        "displayName": "Signal Ember",
+        "canonical": "oklch(56% 0.17 25)",
+        "tonalRamp": [
+          "#1a0403",
+          "#441110",
+          "#732120",
+          "#a63332",
+          "#cd5752",
+          "#e48780",
+          "#f9b6af",
+          "#ffe4e0"
+        ]
+      },
+      "danger-hover": {
+        "role": "danger",
+        "displayName": "Signal Ember Hover",
+        "canonical": "oklch(50% 0.17 25)",
+        "tonalRamp": [
+          "#1a0403",
+          "#441110",
+          "#732120",
+          "#a63332",
+          "#cd5752",
+          "#e48780",
+          "#f9b6af",
+          "#ffe4e0"
+        ]
+      },
+      "danger-press": {
+        "role": "danger",
+        "displayName": "Signal Ember Press",
+        "canonical": "oklch(46% 0.16 25)",
+        "tonalRamp": [
+          "#190404",
+          "#421311",
+          "#712423",
+          "#a33735",
+          "#ca5b55",
+          "#e18982",
+          "#f6b7b1",
+          "#ffe5e1"
+        ]
+      },
+      "success-light": {
+        "role": "success",
+        "displayName": "Quiet Leaf Light",
+        "canonical": "oklch(46% 0.10 152)",
+        "tonalRamp": [
+          "#040e06",
+          "#122b1a",
+          "#234c30",
+          "#357047",
+          "#579268",
+          "#85b290",
+          "#b4d2bb",
+          "#e3f4e6"
+        ]
+      },
+      "success-dark": {
+        "role": "success",
+        "displayName": "Quiet Leaf Dark",
+        "canonical": "oklch(78% 0.12 152)",
+        "tonalRamp": [
+          "#030f05",
+          "#0b2d17",
+          "#184e2b",
+          "#267242",
+          "#4b9562",
+          "#7eb48c",
+          "#afd4b8",
+          "#e0f5e5"
+        ]
+      },
+      "error-light": {
+        "role": "error",
+        "displayName": "Quiet Ember Light",
+        "canonical": "oklch(46% 0.14 25)",
+        "tonalRamp": [
+          "#170505",
+          "#3f1614",
+          "#6c2a27",
+          "#9c3f3b",
+          "#c2615b",
+          "#da8d87",
+          "#f1b9b4",
+          "#ffe6e3"
+        ]
+      },
+      "error-dark": {
+        "role": "error",
+        "displayName": "Quiet Ember Dark",
+        "canonical": "oklch(78% 0.12 25)",
+        "tonalRamp": [
+          "#160605",
+          "#3c1917",
+          "#672e2b",
+          "#954641",
+          "#ba6761",
+          "#d3918b",
+          "#ecbcb7",
+          "#ffe7e4"
+        ]
+      },
+      "canvas-light": {
+        "role": "neutral",
+        "displayName": "Cool Canvas Light",
+        "canonical": "oklch(95.8% 0.004 265)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#252526",
+          "#414243",
+          "#606163",
+          "#818284",
+          "#a4a5a7",
+          "#c8c9ca",
+          "#eeeeef"
+        ]
+      },
+      "canvas-dark": {
+        "role": "neutral",
+        "displayName": "Cool Canvas Dark",
+        "canonical": "oklch(18.5% 0.004 265)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#252526",
+          "#414243",
+          "#606163",
+          "#818284",
+          "#a4a5a7",
+          "#c8c9ca",
+          "#eeeeef"
+        ]
+      },
+      "surface-light": {
+        "role": "neutral",
+        "displayName": "Cool Surface Light",
+        "canonical": "oklch(100% 0 0)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "surface-dark": {
+        "role": "neutral",
+        "displayName": "Cool Surface Dark",
+        "canonical": "oklch(23.2% 0.005 265)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242526",
+          "#414244",
+          "#606164",
+          "#818285",
+          "#a4a5a7",
+          "#c8c9cb",
+          "#eeeeef"
+        ]
+      },
+      "text-light": {
+        "role": "neutral",
+        "displayName": "Ink Light",
+        "canonical": "oklch(22.5% 0.006 265)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242526",
+          "#414244",
+          "#606164",
+          "#818286",
+          "#a4a5a8",
+          "#c8c9cb",
+          "#eeeeef"
+        ]
+      },
+      "text-dark": {
+        "role": "neutral",
+        "displayName": "Ink Dark",
+        "canonical": "oklch(95.5% 0.003 265)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252526",
+          "#414243",
+          "#606163",
+          "#818284",
+          "#a4a5a6",
+          "#c9c9ca",
+          "#eeeeef"
+        ]
+      },
+      "muted-light": {
+        "role": "neutral",
+        "displayName": "Muted Ink Light",
+        "canonical": "oklch(50% 0.01 265)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242527",
+          "#404246",
+          "#5f6166",
+          "#808288",
+          "#a3a5a9",
+          "#c8c9cc",
+          "#edeef0"
+        ]
+      },
+      "muted-dark": {
+        "role": "neutral",
+        "displayName": "Muted Ink Dark",
+        "canonical": "oklch(72% 0.008 265)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242527",
+          "#404245",
+          "#5f6165",
+          "#808287",
+          "#a3a5a8",
+          "#c8c9cc",
+          "#eeeef0"
+        ]
+      },
+      "border-light": {
+        "role": "neutral",
+        "displayName": "Hairline Light",
+        "canonical": "oklch(0% 0 0 / 10%)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "border-dark": {
+        "role": "neutral",
+        "displayName": "Hairline Dark",
+        "canonical": "oklch(100% 0 0 / 5%)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "control-light": {
+        "role": "neutral",
+        "displayName": "Control Rest Light",
+        "canonical": "oklch(20% 0.01 265 / 13%)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242527",
+          "#404246",
+          "#5f6166",
+          "#808288",
+          "#a3a5a9",
+          "#c8c9cc",
+          "#edeef0"
+        ]
+      },
+      "control-dark": {
+        "role": "neutral",
+        "displayName": "Control Rest Dark",
+        "canonical": "oklch(100% 0 0 / 5%)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "control-off-light": {
+        "role": "neutral",
+        "displayName": "Control Off Light",
+        "canonical": "oklch(20% 0.01 265 / 24%)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242527",
+          "#404246",
+          "#5f6166",
+          "#808288",
+          "#a3a5a9",
+          "#c8c9cc",
+          "#edeef0"
+        ]
+      },
+      "control-off-dark": {
+        "role": "neutral",
+        "displayName": "Control Off Dark",
+        "canonical": "oklch(100% 0 0 / 8.5%)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "edge-light": {
+        "role": "neutral",
+        "displayName": "Knob Edge Light",
+        "canonical": "oklch(20% 0.02 265 / 20%)",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#23252a",
+          "#3e4249",
+          "#5c616c",
+          "#7d828d",
+          "#a1a5ae",
+          "#c6c9cf",
+          "#edeef2"
+        ]
+      },
+      "edge-dark": {
+        "role": "neutral",
+        "displayName": "Knob Edge Dark",
+        "canonical": "oklch(0% 0 0 / 30%)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "brand": {
+        "displayName": "Brand",
+        "purpose": "Product title in the settings window header."
+      },
+      "page-title": {
+        "displayName": "Page Title",
+        "purpose": "Active settings section heading."
+      },
+      "metric": {
+        "displayName": "Metric",
+        "purpose": "Live numeric counters with tabular figures."
+      },
+      "language-title": {
+        "displayName": "Language Title",
+        "purpose": "Native language names in the language selector."
+      },
+      "section-title": {
+        "displayName": "Section Title",
+        "purpose": "Card headings and selected navigation labels."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Control titles, button labels, badges, and compact values."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Supporting descriptions, helper copy, and status text."
+      },
+      "endpoint": {
+        "displayName": "Endpoint",
+        "purpose": "Loopback API endpoint and literal technical strings."
+      }
+    },
+    "shadows": [
+      {
+        "name": "floating-hint-light",
+        "value": "0 4px 12px oklch(20% 0.02 265 / 7%)",
+        "purpose": "Movement Mode hint over the cat in light mode."
+      },
+      {
+        "name": "floating-hint-dark",
+        "value": "0 4px 12px oklch(0% 0 0 / 28%)",
+        "purpose": "Movement Mode hint over the cat in dark mode."
+      },
+      {
+        "name": "knob-light",
+        "value": "0 1px 2px oklch(20% 0.02 265 / 30%)",
+        "purpose": "Slider and switch knob hardware in light mode."
+      },
+      {
+        "name": "knob-dark",
+        "value": "0 1px 2px oklch(0% 0 0 / 30%)",
+        "purpose": "Slider and switch knob hardware in dark mode."
+      }
+    ],
+    "motion": [
+      {
+        "name": "toggle-snap",
+        "value": "spring(duration: 0.5s, bounce: 0.15)",
+        "purpose": "Toggle knob travel via Rune motion::SNAPPY."
+      },
+      {
+        "name": "page-commit",
+        "value": "instant",
+        "purpose": "Sidebar section changes unmount the outgoing page in the same frame; no ghosting or crossfade."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The single high-emphasis action; deep Velvet Rose with white text and a 44px height.",
+      "html": "<button class=\"ds-btn ds-btn--primary\" type=\"button\">Done</button>",
+      "css": ".ds-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-width: 156px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 11px; font: 500 12px/15px Inter, system-ui, sans-serif; cursor: pointer; }\n.ds-btn--primary { background: oklch(56% 0.18 357); color: #fff; }\n.ds-btn--primary:hover { background: oklch(50% 0.18 357); }\n.ds-btn--primary:active { background: oklch(46% 0.17 357); }\n.ds-btn--primary:focus-visible { outline: 2px solid oklch(62% 0.19 357); outline-offset: 2px; }\n@media (prefers-color-scheme: dark) { .ds-btn--primary:focus-visible { outline-color: oklch(68% 0.19 357); } }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Quiet desktop-native secondary action using the control surface and theme ink.",
+      "html": "<button class=\"ds-btn ds-btn--secondary\" type=\"button\">Import Model...</button>",
+      "css": ".ds-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border: 0; border-radius: 11px; font: 500 12px/15px Inter, system-ui, sans-serif; cursor: pointer; }\n.ds-btn--secondary { background: oklch(20% 0.01 265 / 13%); color: oklch(22.5% 0.006 265); }\n.ds-btn--secondary:hover { background: oklch(62% 0.19 357 / 10%); }\n.ds-btn--secondary:active { background: oklch(62% 0.19 357 / 16%); }\n.ds-btn--secondary:focus-visible { outline: 2px solid oklch(62% 0.19 357); outline-offset: 2px; }\n@media (prefers-color-scheme: dark) {\n  .ds-btn--secondary { background: oklch(100% 0 0 / 5%); color: oklch(95.5% 0.003 265); }\n  .ds-btn--secondary:hover { background: oklch(68% 0.19 357 / 10%); }\n  .ds-btn--secondary:active { background: oklch(68% 0.19 357 / 16%); }\n  .ds-btn--secondary:focus-visible { outline-color: oklch(68% 0.19 357); }\n}"
+    },
+    {
+      "name": "Quiet Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Destructive action in its resting state: neutral control fill with Ember text, not a loud red block.",
+      "html": "<button class=\"ds-btn ds-btn--danger\" type=\"button\">Clear Statistics</button>",
+      "css": ".ds-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border: 0; border-radius: 11px; font: 500 12px/15px Inter, system-ui, sans-serif; cursor: pointer; }\n.ds-btn--danger { background: oklch(20% 0.01 265 / 13%); color: oklch(46% 0.14 25); }\n.ds-btn--danger:hover { background: oklch(56% 0.17 25 / 14%); }\n.ds-btn--danger:active { background: oklch(56% 0.17 25 / 22%); }\n.ds-btn--danger:focus-visible { outline: 2px solid oklch(62% 0.19 357); outline-offset: 2px; }\n@media (prefers-color-scheme: dark) {\n  .ds-btn--danger { background: oklch(100% 0 0 / 5%); color: oklch(78% 0.12 25); }\n  .ds-btn--danger:hover { background: oklch(56% 0.17 25 / 14%); }\n  .ds-btn--danger:active { background: oklch(56% 0.17 25 / 22%); }\n  .ds-btn--danger:focus-visible { outline-color: oklch(68% 0.19 357); }\n}"
+    },
+    {
+      "name": "Danger Confirmation Button",
+      "kind": "button",
+      "refersTo": "button-danger-filled",
+      "description": "The second, explicit click of a destructive flow uses the filled Signal Ember state.",
+      "html": "<button class=\"ds-btn ds-btn--danger-solid\" type=\"button\">Confirm Delete</button>",
+      "css": ".ds-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border: 0; border-radius: 11px; font: 500 12px/15px Inter, system-ui, sans-serif; cursor: pointer; }\n.ds-btn--danger-solid { background: oklch(56% 0.17 25); color: #fff; }\n.ds-btn--danger-solid:hover { background: oklch(50% 0.17 25); }\n.ds-btn--danger-solid:active { background: oklch(46% 0.16 25); }\n.ds-btn--danger-solid:focus-visible { outline: 2px solid oklch(62% 0.19 357); outline-offset: 2px; }\n@media (prefers-color-scheme: dark) { .ds-btn--danger-solid:focus-visible { outline-color: oklch(68% 0.19 357); } }"
+    },
+    {
+      "name": "Toggle Switch",
+      "kind": "input",
+      "refersTo": "toggle",
+      "description": "A whole-row switch with a 38x22 track, 18px knob, accent-on state, and a restrained spring.",
+      "html": "<button class=\"ds-switch\" type=\"button\" role=\"switch\" aria-checked=\"true\" aria-label=\"Fade on hover\"><span class=\"ds-switch__thumb\"></span></button>",
+      "css": ".ds-switch { position: relative; box-sizing: border-box; display: inline-block; width: 38px; height: 22px; padding: 0; border: 0; border-radius: 11px; background: oklch(62% 0.19 357); cursor: pointer; }\n.ds-switch__thumb { position: absolute; top: 2px; left: 18px; width: 18px; height: 18px; border-radius: 9px; background: #fff; box-shadow: 0 1px 2px oklch(20% 0.02 265 / 30%); }\n.ds-switch:hover { filter: brightness(1.04); }\n.ds-switch:active { filter: brightness(0.95); }\n.ds-switch:focus-visible { outline: 2px solid oklch(62% 0.19 357); outline-offset: 2px; }\n@media (prefers-color-scheme: dark) {\n  .ds-switch { background: oklch(68% 0.19 357); }\n  .ds-switch__thumb { box-shadow: 0 1px 2px oklch(0% 0 0 / 30%); }\n  .ds-switch:focus-visible { outline-color: oklch(68% 0.19 357); }\n}"
+    },
+    {
+      "name": "Slider",
+      "kind": "input",
+      "refersTo": "slider-track",
+      "description": "A full-measure 376x44 touch target with a 4px track, 18px knob, accent fill, and tabular value.",
+      "html": "<div class=\"ds-slider\" role=\"slider\" tabindex=\"0\" aria-label=\"Cat size\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"88\"><span class=\"ds-slider__track\"></span><span class=\"ds-slider__fill\"></span><span class=\"ds-slider__knob\"></span></div>",
+      "css": ".ds-slider { position: relative; box-sizing: border-box; width: 376px; height: 44px; border-radius: 6px; cursor: pointer; }\n.ds-slider__track { position: absolute; left: 0; right: 0; top: 20px; height: 4px; border-radius: 2px; background: oklch(20% 0.01 265 / 13%); }\n.ds-slider__fill { position: absolute; left: 0; top: 20px; height: 4px; border-radius: 2px; background: oklch(62% 0.19 357); width: calc(9px + (100% - 18px) * 0.88); }\n.ds-slider__knob { position: absolute; top: 13px; left: calc((100% - 18px) * 0.88); width: 18px; height: 18px; border-radius: 9px; background: #fff; border: 0.5px solid oklch(20% 0.02 265 / 20%); box-shadow: 0 1px 2px oklch(20% 0.02 265 / 30%); }\n.ds-slider:hover .ds-slider__knob { box-shadow: 0 1px 3px oklch(20% 0.02 265 / 36%); }\n.ds-slider:active .ds-slider__knob { transform: scale(1.04); }\n.ds-slider:focus-visible { outline: 2px solid oklch(62% 0.19 357); outline-offset: 2px; }\n@media (prefers-color-scheme: dark) {\n  .ds-slider__track { background: oklch(100% 0 0 / 5%); }\n  .ds-slider__fill { background: oklch(68% 0.19 357); }\n  .ds-slider__knob { border-color: oklch(0% 0 0 / 30%); box-shadow: 0 1px 2px oklch(0% 0 0 / 30%); }\n  .ds-slider:focus-visible { outline-color: oklch(68% 0.19 357); }\n}"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "A flat tonal surface with a 1px hairline border, 16px padding, 10px internal rhythm, and no shadow.",
+      "html": "<section class=\"ds-card\"><h3 class=\"ds-card__title\">Model Source</h3><p class=\"ds-card__body\">Choose the active scene and import a custom model.</p></section>",
+      "css": ".ds-card { box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; width: 376px; padding: 16px; border-radius: 16px; background: oklch(100% 0 0); border: 1px solid oklch(0% 0 0 / 10%); color: oklch(22.5% 0.006 265); }\n.ds-card__title { margin: 0; font: 600 12px/15px Inter, system-ui, sans-serif; color: oklch(50% 0.01 265); }\n.ds-card__body { margin: 0; font: 400 12px/16px Inter, system-ui, sans-serif; color: oklch(50% 0.01 265); }\n@media (prefers-color-scheme: dark) {\n  .ds-card { background: oklch(23.2% 0.005 265); border-color: oklch(100% 0 0 / 5%); color: oklch(95.5% 0.003 265); }\n  .ds-card__title, .ds-card__body { color: oklch(72% 0.008 265); }\n}"
+    },
+    {
+      "name": "Navigation Item",
+      "kind": "nav",
+      "refersTo": "nav-item-selected",
+      "description": "Selected sidebar tab: rounded rose wash, 6px dot, heavier ink, and no one-sided accent stripe.",
+      "html": "<button class=\"ds-nav-item\" type=\"button\" aria-current=\"page\"><span class=\"ds-nav-item__dot\"></span>Appearance</button>",
+      "css": ".ds-nav-item { box-sizing: border-box; display: flex; align-items: center; gap: 9px; width: 164px; height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: oklch(62% 0.19 357 / 10%); color: oklch(22.5% 0.006 265); font: 600 12px/15px Inter, system-ui, sans-serif; cursor: pointer; }\n.ds-nav-item__dot { width: 6px; height: 6px; border-radius: 3px; background: oklch(62% 0.19 357); }\n.ds-nav-item:hover { background: oklch(62% 0.19 357 / 14%); }\n.ds-nav-item:active { background: oklch(62% 0.19 357 / 18%); }\n.ds-nav-item:focus-visible { outline: 2px solid oklch(62% 0.19 357); outline-offset: 2px; }\n@media (prefers-color-scheme: dark) {\n  .ds-nav-item { background: oklch(68% 0.19 357 / 10%); color: oklch(95.5% 0.003 265); }\n  .ds-nav-item__dot { background: oklch(68% 0.19 357); }\n  .ds-nav-item:hover { background: oklch(68% 0.19 357 / 14%); }\n  .ds-nav-item:active { background: oklch(68% 0.19 357 / 18%); }\n  .ds-nav-item:focus-visible { outline-color: oklch(68% 0.19 357); }\n}"
+    },
+    {
+      "name": "Status Badge",
+      "kind": "chip",
+      "refersTo": "status-badge",
+      "description": "Compact state pill: 26px height, rose wash, 6px dot, and readable theme ink.",
+      "html": "<span class=\"ds-badge\"><span class=\"ds-badge__dot\"></span>Idle</span>",
+      "css": ".ds-badge { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 13px; background: oklch(62% 0.19 357 / 10%); color: oklch(22.5% 0.006 265); font: 500 12px/15px Inter, system-ui, sans-serif; }\n.ds-badge__dot { width: 6px; height: 6px; border-radius: 3px; background: oklch(62% 0.19 357); }\n@media (prefers-color-scheme: dark) {\n  .ds-badge { background: oklch(68% 0.19 357 / 10%); color: oklch(95.5% 0.003 265); }\n  .ds-badge__dot { background: oklch(68% 0.19 357); }\n}"
+    },
+    {
+      "name": "Movement Hint",
+      "kind": "custom",
+      "refersTo": "movement-hint",
+      "description": "The one floating surface: a 32px pill with an accent dot and offset hint shadow over the cat.",
+      "html": "<div class=\"ds-move-hint\"><span class=\"ds-move-hint__dot\"></span><span class=\"ds-move-hint__primary\">Drag Cat</span><span class=\"ds-move-hint__secondary\">Movement Mode On</span></div>",
+      "css": ".ds-move-hint { box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 12px; background: oklch(100% 0 0); color: oklch(22.5% 0.006 265); box-shadow: 0 4px 12px oklch(20% 0.02 265 / 7%); font: 500 12px/15px Inter, system-ui, sans-serif; }\n.ds-move-hint__dot { width: 6px; height: 6px; border-radius: 3px; background: oklch(62% 0.19 357); }\n.ds-move-hint__primary { color: oklch(22.5% 0.006 265); }\n.ds-move-hint__secondary { color: oklch(50% 0.01 265); }\n@media (prefers-color-scheme: dark) {\n  .ds-move-hint { background: oklch(23.2% 0.005 265); color: oklch(95.5% 0.003 265); box-shadow: 0 4px 12px oklch(0% 0 0 / 28%); }\n  .ds-move-hint__dot { background: oklch(68% 0.19 357); }\n  .ds-move-hint__primary { color: oklch(95.5% 0.003 265); }\n  .ds-move-hint__secondary { color: oklch(72% 0.008 265); }\n}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Desk Companion",
+    "overview": "BongoCat's settings window is a calm, desktop-native instrument built to sit quietly beside a living desktop pet. The cat model carries the personality; the interface supplies order, clarity, and restraint so the user can adjust behavior without feeling pulled out of the desktop.\n\nEvery surface follows the system light/dark appearance and keeps the same geometry: cool neutral layers, a single deep rose action color, 1px borders instead of decorative card shadows, and precise 44px targets. Motion is functional rather than ornamental—state changes respond immediately, while only the toggle hardware keeps a spring. The interface rejects loud gradients, glass blur, one-sided accent bars, card-bevel stacking, and theatrical page transitions.",
+    "keyCharacteristics": [
+      "One committed rose accent against cool neutral light/dark surfaces.",
+      "Flat tonal layering with 1px borders; offset shadows only for floating hints and knob hardware.",
+      "Fixed 640×700 desktop frame with a 184px sidebar and a 376px card content measure.",
+      "44px minimum interactive targets with explicit default, hover, pressed, focus, disabled, success, and error states.",
+      "State-driven motion: instant section changes and a single spring on toggle movement.",
+      "Five-language geometry: English, Simplified Chinese, Traditional Chinese, Japanese, and Korean share one layout rhythm."
+    ],
+    "rules": [
+      {
+        "name": "The Single Rose Rule",
+        "body": "Rose is reserved for primary actions, selection, focus, and active state indicators; never wash a large surface with it beyond a 10% tint.",
+        "section": "colors"
+      },
+      {
+        "name": "The Contrast First Rule",
+        "body": "White text belongs only on `primary`, `primary-hover`, `primary-press`, `danger`, `danger-hover`, and `danger-press`; never put white text on `accent-light` or `accent-dark`.",
+        "section": "colors"
+      },
+      {
+        "name": "The Semantic Silence Rule",
+        "body": "Success and error colors only mark live status or destructive affordances; ordinary labels and descriptions stay on the neutral text tokens.",
+        "section": "colors"
+      },
+      {
+        "name": "The Quiet Hierarchy Rule",
+        "body": "The page title leads at 20/650; the brand title stays at 17/650; control labels never exceed 13/600. Do not introduce display type into the settings interface.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Instrument Rule",
+        "body": "Every live number, percentage, FPS value, typing count, and endpoint uses tabular numerals; proportional figures are for prose only.",
+        "section": "typography"
+      },
+      {
+        "name": "The Measured Copy Rule",
+        "body": "Body copy stays on the 12/400, 16px line-height style and wraps to the 408px content column; do not compress translations into clipped single-line labels.",
+        "section": "typography"
+      },
+      {
+        "name": "The 376 Rule",
+        "body": "Every slider and full-width action fills the card inner width of 376px, derived from the 640px window, 184px sidebar, 18px outer padding, 12px gap, and 16px card padding; never leave a narrow orphan track.",
+        "section": "layout"
+      },
+      {
+        "name": "The 44 Target Rule",
+        "body": "Every interactive surface is at least 44px tall: navigation items, buttons, sliders, model options, and list actions; language options are 56px and toggle rows are at least 46px.",
+        "section": "layout"
+      },
+      {
+        "name": "The Fixed Frame Rule",
+        "body": "The settings window stays 640×700 with a fixed sidebar and footer; only the right-hand page body scrolls. Do not introduce responsive breakpoints or collapse the sidebar.",
+        "section": "layout"
+      },
+      {
+        "name": "The Border-First Rule",
+        "body": "Cards and sidebar are defined by a 1px `border-light`/`border-dark` hairline and tonal fill; never add card drop shadows.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Floating-Only Shadow Rule",
+        "body": "Only the Movement Mode hint and knob hardware carry offset shadows; no zero-offset colored halos, glass blur, or decorative elevation anywhere else.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Soft Corner Rule",
+        "body": "Use 16px for cards, 12px for summary/hint panels, 10-11px for controls, and 13px for badges; never turn panels into pills or controls into sharp rectangles.",
+        "section": "shapes"
+      },
+      {
+        "name": "The Full-Tint Selection Rule",
+        "body": "Selection is a full rounded tint plus a 6px accent dot and heavier text; never use a one-sided bar or underline.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "**Do** use `primary}` for any filled surface carrying white text; it maintains at least 4.5:1 contrast in both themes.",
+      "**Do** keep cards and the sidebar border-only (1px `border-light}`/`border-dark}`) and use tonal fills for hierarchy.",
+      "**Do** keep every interactive target at least 44px high: 56px for language options and 46px for toggle rows.",
+      "**Do** fill the 376px card inner width with sliders and full-width actions; never leave a narrow orphan track.",
+      "**Do** stack long import status copy below a full-width button so English, Japanese, Korean, and Chinese all wrap cleanly.",
+      "**Do** use `Appearance` as the English sidebar label and `Appearance & Models` as the page title; keep navigation labels free of ellipses.",
+      "**Do** commit sidebar page changes instantly (`tx.instant()`), keeping spring motion only for toggle movement.",
+      "**Do** localize dynamic status prefixes in all five supported languages; never fall back to English for Traditional Chinese, Japanese, or Korean.",
+      "**Do** reserve offset shadows for the Movement Mode hint (4px y, 12px blur) and knob hardware (1px y, 2px blur)."
+    ],
+    "donts": [
+      "**Don't** put white text on `accent-light}` or `accent-dark}`; they are non-text indicators only.",
+      "**Don't** add shadows to cards or the sidebar; use the hairline border tokens only.",
+      "**Don't** use one-sided accent bars, decorative gradients, glass blur, or emoji icons.",
+      "**Don't** animate page transitions or mount sequences; only state changes may move.",
+      "**Don't** reintroduce redundant header/sidebar labels or equal-weight Quit/Done actions.",
+      "**Don't** shrink row actions below 44px even in dense model or API lists.",
+      "**Don't** show raw English-only fallback for dynamic errors; use the shared localized status helper.",
+      "**Don't** let English sidebar labels truncate; shorten the navigation label instead of adding ellipses.",
+      "**Don't** place long multilingual helper text in a narrow side column beside a button."
+    ]
+  }
+}
