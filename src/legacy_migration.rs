@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::config::{MAX_SCALE, MIN_SCALE, ModelChoice, Settings, models_dir};
-use crate::i18n::{Lang, tr};
+use crate::i18n::{DetailMessage, Lang, detail_message, tr};
 use crate::importer;
 
 const LEGACY_SETTINGS_FORMAT: &str = "bongocat/settings";
@@ -241,11 +241,11 @@ pub fn migrate(
                         imported_model = Some(model_id.to_owned());
                     }
                     Err(error) => {
-                        notes.push(if lang == Lang::Chinese {
-                            format!("当前自定义模型未能迁移：{error}")
-                        } else {
-                            format!("The current custom model could not be migrated: {error}")
-                        });
+                        notes.push(detail_message(
+                            lang,
+                            DetailMessage::CustomModelMigrationFailed,
+                            &format!("{error:#}"),
+                        ));
                         settings.model_choice = ModelChoice::Auto;
                     }
                 },

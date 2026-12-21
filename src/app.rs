@@ -17,7 +17,7 @@ use crate::config::{
     MAX_FPS, MAX_RENDER_QUALITY, MAX_RESOURCE_BUDGET, MAX_SCALE, MIN_FPS, MIN_RENDER_QUALITY,
     MIN_RESOURCE_BUDGET, MIN_SCALE, ModelChoice, Settings,
 };
-use crate::i18n::{Lang, Language, tr};
+use crate::i18n::{DetailMessage, Lang, Language, detail_message, tr};
 use crate::importer;
 use crate::model_library::{self, ModelEntry};
 use crate::render::{CatRenderer, SceneKind, VisualState};
@@ -29,13 +29,133 @@ pub const PET_BASE_HEIGHT: f32 = 354.0;
 pub const SETTINGS_WIDTH: f32 = 640.0;
 pub const SETTINGS_HEIGHT: f32 = 700.0;
 
+const SETTINGS_PADDING: f32 = 18.0;
+const SETTINGS_GAP: f32 = 12.0;
+const SETTINGS_SIDEBAR_WIDTH: f32 = 184.0;
+const CARD_PADDING: f32 = 16.0;
+const CARD_INNER_WIDTH: f32 = SETTINGS_WIDTH
+    - SETTINGS_PADDING * 2.0
+    - SETTINGS_SIDEBAR_WIDTH
+    - SETTINGS_GAP
+    - CARD_PADDING * 2.0;
+
+const BRAND_TITLE: TextStyle = TextStyle::new(17.0, 650.0);
 const APP_TITLE: TextStyle = TextStyle::new(20.0, 650.0);
+const BODY_TEXT: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 const SECTION_TITLE: TextStyle = TextStyle::new(12.0, 600.0);
 const LANGUAGE_TITLE: TextStyle = TextStyle::new(13.0, 600.0);
+const NUMERIC_LABEL: TextStyle = TextStyle::new(12.0, 500.0).features("'tnum' 1");
+const METRIC: TextStyle = TextStyle::new(20.0, 650.0).features("'tnum' 1");
+const ENDPOINT_TEXT: TextStyle = TextStyle::new(12.0, 500.0).mono().features("'tnum' 1");
 const MAX_RENDER_SCALE: f32 = 1.5;
 const MAX_SUPERSAMPLE_FACTOR: f32 = 4.0;
 const INPUT_IDLE_RETURN_SECONDS: f32 = 0.7;
 const POINTER_RENDER_FPS: u32 = 30;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ButtonTone {
+    Primary,
+    Secondary,
+    Danger,
+    DangerFilled,
+}
+
+#[derive(Clone, Copy)]
+struct ButtonPalette {
+    fill: rune::Color,
+    hover: rune::Color,
+    press: rune::Color,
+    foreground: rune::Color,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum StatusTone {
+    #[default]
+    Neutral,
+    Success,
+    Error,
+}
+
+fn is_dark_theme(theme: tok::Theme) -> bool {
+    theme.bg.r < 0.2
+}
+
+fn primary_fill() -> rune::Color {
+    rune::oklch(0.56, 0.18, 357.0)
+}
+
+fn primary_hover() -> rune::Color {
+    rune::oklch(0.50, 0.18, 357.0)
+}
+
+fn primary_press() -> rune::Color {
+    rune::oklch(0.46, 0.17, 357.0)
+}
+
+fn danger_fill() -> rune::Color {
+    rune::oklch(0.56, 0.17, 25.0)
+}
+
+fn danger_hover() -> rune::Color {
+    rune::oklch(0.50, 0.17, 25.0)
+}
+
+fn danger_press() -> rune::Color {
+    rune::oklch(0.46, 0.16, 25.0)
+}
+
+fn success_text_color(theme: tok::Theme) -> rune::Color {
+    if is_dark_theme(theme) {
+        rune::oklch(0.78, 0.12, 152.0)
+    } else {
+        rune::oklch(0.46, 0.10, 152.0)
+    }
+}
+
+fn danger_text_color(theme: tok::Theme) -> rune::Color {
+    if is_dark_theme(theme) {
+        rune::oklch(0.78, 0.12, 25.0)
+    } else {
+        rune::oklch(0.46, 0.14, 25.0)
+    }
+}
+
+fn status_color(tone: StatusTone, theme: tok::Theme) -> rune::Color {
+    match tone {
+        StatusTone::Neutral => theme.text_secondary,
+        StatusTone::Success => success_text_color(theme),
+        StatusTone::Error => danger_text_color(theme),
+    }
+}
+
+fn button_palette(tone: ButtonTone, theme: tok::Theme, accent: rune::Color) -> ButtonPalette {
+    match tone {
+        ButtonTone::Primary => ButtonPalette {
+            fill: primary_fill(),
+            hover: primary_hover(),
+            press: primary_press(),
+            foreground: rune::Color::WHITE,
+        },
+        ButtonTone::Secondary => ButtonPalette {
+            fill: theme.control_track,
+            hover: accent.alpha(0.10),
+            press: accent.alpha(0.16),
+            foreground: theme.text,
+        },
+        ButtonTone::Danger => ButtonPalette {
+            fill: theme.control_track,
+            hover: danger_fill().alpha(0.14),
+            press: danger_fill().alpha(0.22),
+            foreground: danger_text_color(theme),
+        },
+        ButtonTone::DangerFilled => ButtonPalette {
+            fill: danger_fill(),
+            hover: danger_hover(),
+            press: danger_press(),
+            foreground: rune::Color::WHITE,
+        },
+    }
+}
 
 pub struct PetWindow {
     shared: Arc<Shared>,
@@ -329,14 +449,14 @@ fn pet_view(state: &PetWindow, cx: &mut Cx<PetWindow>) -> El {
                 row()
                     .key("move-hint")
                     .absolute(14.0, 14.0)
-                    .h(30.0)
+                    .h(32.0)
                     .px(12.0)
                     .center_y()
                     .gap(8.0)
-                    .radius(radius::MD)
+                    .radius(radius::LG)
                     .fill(theme.card)
-                    .border(1.0, theme.card_border)
-                    .shadow(0.0, 8.0, theme.shadow_soft)
+                    .shadow(4.0, 12.0, theme.shadow_soft)
+                    .child(el().size(6.0, 6.0).radius(3.0).fill(accent))
                     .child(
                         text(tr(lang, "拖动猫咪", "Drag Cat"))
                             .font(type_::LABEL)
@@ -788,6 +908,15 @@ impl SettingsSection {
         }
     }
 
+    fn nav_label(self, lang: Lang) -> &'static str {
+        match self {
+            Self::Appearance => tr(lang, "外观与模型", "Appearance"),
+            Self::Behavior => tr(lang, "交互行为", "Behavior"),
+            Self::Input => tr(lang, "输入设备", "Input Devices"),
+            Self::System => tr(lang, "系统维护", "System"),
+        }
+    }
+
     fn description(self, lang: Lang) -> &'static str {
         match self {
             Self::Appearance => tr(
@@ -823,13 +952,15 @@ impl UpdateStatus {
             Self::Available => {
                 tr(lang, "发现新版本，可下载更新", "A new version is available").to_owned()
             }
-            Self::Error(error) => {
-                if lang == Lang::Chinese {
-                    format!("检查更新失败：{error}")
-                } else {
-                    format!("Update check failed: {error}")
-                }
-            }
+            Self::Error(error) => detail_message(lang, DetailMessage::UpdateCheckFailed, error),
+        }
+    }
+
+    fn tone(&self) -> StatusTone {
+        match self {
+            Self::Idle | Self::Checking => StatusTone::Neutral,
+            Self::UpToDate | Self::Available => StatusTone::Success,
+            Self::Error(_) => StatusTone::Error,
         }
     }
 }
@@ -843,13 +974,16 @@ pub struct SettingsWindow {
     typing_total_characters: u64,
     import_receiver: Option<Receiver<Result<importer::ImportResult, String>>>,
     import_status: Option<String>,
+    import_status_tone: StatusTone,
     pending_delete: Option<PathBuf>,
     update_receiver: Option<Receiver<Result<Option<UpdateInfo>, String>>>,
     update_status: UpdateStatus,
     update_info: Option<UpdateInfo>,
     system_status: Option<String>,
+    system_status_tone: StatusTone,
     pending_api_auth: Option<(u64, String)>,
     api_status: Option<String>,
+    api_status_tone: StatusTone,
     legacy_available: bool,
     section: SettingsSection,
     icon: rune::Pixels,
@@ -879,13 +1013,16 @@ impl SettingsWindow {
             typing_total_characters,
             import_receiver: None,
             import_status: None,
+            import_status_tone: StatusTone::Neutral,
             pending_delete: None,
             update_receiver: None,
             update_status: UpdateStatus::Idle,
             update_info: None,
             system_status: None,
+            system_status_tone: StatusTone::Neutral,
             pending_api_auth,
             api_status: None,
+            api_status_tone: StatusTone::Neutral,
             legacy_available: crate::legacy_migration::detect().is_some(),
             section,
             icon: rendered_icon_pixels(),
@@ -912,11 +1049,11 @@ impl SettingsWindow {
             });
         if let Err(error) = spawn {
             self.update_receiver = None;
-            self.update_status = UpdateStatus::Error(if self.lang() == Lang::Chinese {
-                format!("无法启动更新检查线程：{error}")
-            } else {
-                format!("Unable to start the update-check thread: {error}")
-            });
+            self.update_status = UpdateStatus::Error(detail_message(
+                self.lang(),
+                DetailMessage::UpdateCheckFailed,
+                &error.to_string(),
+            ));
         }
     }
 }
@@ -951,8 +1088,8 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
         .w_full()
         .h_full()
         .fill(theme.bg)
-        .padding(18.0)
-        .gap(12.0)
+        .padding(SETTINGS_PADDING)
+        .gap(SETTINGS_GAP)
         .child(settings_header(state, theme, accent))
         .child(
             row()
@@ -960,7 +1097,7 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .gap(12.0)
+                .gap(SETTINGS_GAP)
                 .child(settings_sidebar(state, theme, accent))
                 .child(
                     col()
@@ -983,7 +1120,7 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
                                     text(state.section.description(lang))
                                         .w_full()
                                         .wrap()
-                                        .font(type_::LABEL)
+                                        .font(BODY_TEXT)
                                         .color(theme.text_secondary),
                                 ),
                         )
@@ -1008,22 +1145,9 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
                 .gap(10.0)
                 .child(
                     action_button(
-                        "hide-settings",
-                        tr(lang, "完成", "Done"),
-                        true,
-                        theme,
-                        accent,
-                        |state, _| {
-                            state.shared.hide_settings();
-                        },
-                    )
-                    .grow(1.0),
-                )
-                .child(
-                    action_button(
                         "quit",
                         tr(lang, "退出 BongoCat", "Quit BongoCat"),
-                        false,
+                        ButtonTone::Secondary,
                         theme,
                         accent,
                         |state, tx| {
@@ -1031,7 +1155,21 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
                             tx.quit();
                         },
                     )
-                    .grow(1.0),
+                    .w(156.0),
+                )
+                .child(spacer())
+                .child(
+                    action_button(
+                        "hide-settings",
+                        tr(lang, "完成", "Done"),
+                        ButtonTone::Primary,
+                        theme,
+                        accent,
+                        |state, _| {
+                            state.shared.hide_settings();
+                        },
+                    )
+                    .w(156.0),
                 ),
         )
         .child(
@@ -1043,7 +1181,7 @@ fn settings_view(state: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
             .key("shortcut-hint")
             .w_full()
             .align(Align::Center)
-            .font(type_::LABEL)
+            .font(BODY_TEXT)
             .color(theme.text_secondary),
         )
 }
@@ -1069,22 +1207,21 @@ fn settings_header(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         .child(
             col()
                 .grow(1.0)
-                .gap(1.0)
-                .child(text("BongoCat").font(APP_TITLE).color(theme.text))
+                .gap(0.0)
+                .child(text("BongoCat").font(BRAND_TITLE).color(theme.text))
                 .child(
-                    text("Rust · Inox2D · Rune")
-                        .font(type_::LABEL)
-                        .color(theme.text_secondary),
+                    text(format!(
+                        "Rust · Inox2D · Rune · v{}",
+                        env!("CARGO_PKG_VERSION")
+                    ))
+                    .truncate()
+                    .font(BODY_TEXT)
+                    .color(theme.text_secondary),
                 ),
         );
     if state.shared.edit_mode() {
         header = header.child(compact_chip(tr(lang, "正在编辑", "Editing"), theme, accent));
     }
-    header = header.child(compact_chip(
-        concat!("v", env!("CARGO_PKG_VERSION")),
-        theme,
-        accent,
-    ));
     header.child(status_chip(state.status.label(lang), lang, theme, accent))
 }
 
@@ -1103,20 +1240,13 @@ fn settings_sidebar(state: &SettingsWindow, theme: tok::Theme, accent: rune::Col
 
     col()
         .key("settings-sidebar")
-        .w(184.0)
+        .w(SETTINGS_SIDEBAR_WIDTH)
         .h_full()
         .padding(10.0)
         .gap(12.0)
         .radius(16.0)
         .fill(theme.card)
         .border(1.0, theme.card_border)
-        .shadow(0.0, 12.0, theme.shadow_soft)
-        .child(
-            text(tr(lang, "设置", "Settings"))
-                .pl(8.0)
-                .font(SECTION_TITLE)
-                .color(theme.text_secondary),
-        )
         .child(nav)
         .child(spacer())
         .child(
@@ -1125,8 +1255,8 @@ fn settings_sidebar(state: &SettingsWindow, theme: tok::Theme, accent: rune::Col
                 .w_full()
                 .padding(10.0)
                 .gap(3.0)
-                .radius(11.0)
-                .fill(theme.control_off)
+                .radius(12.0)
+                .fill(theme.bg)
                 .child(
                     text(current_model_label(state))
                         .font(type_::LABEL)
@@ -1140,7 +1270,7 @@ fn settings_sidebar(state: &SettingsWindow, theme: tok::Theme, accent: rune::Col
                         state.settings.render_quality,
                         tr(lang, "渲染质量", "quality")
                     ))
-                    .font(type_::LABEL)
+                    .font(NUMERIC_LABEL)
                     .color(theme.text_secondary),
                 ),
         )
@@ -1157,33 +1287,47 @@ fn settings_nav_item(
         .key(format!("settings-nav-{}", section.key()))
         .w_full()
         .h(44.0)
-        .px(9.0)
-        .gap(8.0)
+        .px(10.0)
+        .gap(9.0)
         .center_y()
         .radius(10.0)
         .fill(if selected {
-            accent.alpha(0.14)
+            accent.alpha(0.10)
         } else {
             rune::Color::TRANSPARENT
         })
-        .hover_fill(theme.hover)
+        .hover_fill(if selected {
+            accent.alpha(0.14)
+        } else {
+            theme.hover
+        })
+        .press(if selected {
+            accent.alpha(0.18)
+        } else {
+            theme.press
+        })
+        .focus_ring(2.0, 2.0, accent)
+        .focus_ring_radius(10.0)
         .role("tab")
-        .label(section.label(lang))
+        .label(section.nav_label(lang))
         .checked(selected)
         .focusable(true)
-        .on_press(move |state: &mut SettingsWindowState| set_settings_section(state, section))
-        .child(el().size(4.0, 16.0).radius(2.0).fill(if selected {
+        .on_press_tx(move |state: &mut SettingsWindowState, tx: &mut Tx| {
+            set_settings_section(state, section);
+            tx.instant();
+        })
+        .child(el().size(6.0, 6.0).radius(3.0).fill(if selected {
             accent
         } else {
             rune::Color::TRANSPARENT
         }))
         .child(
-            text(section.label(lang))
+            text(section.nav_label(lang))
                 .grow(1.0)
                 .truncate()
-                .font(type_::LABEL)
+                .font(if selected { type_::TITLE } else { type_::LABEL })
                 .color(if selected {
-                    accent
+                    theme.text
                 } else {
                     theme.text_secondary
                 }),
@@ -1206,7 +1350,7 @@ fn model_library_card(state: &SettingsWindow, theme: tok::Theme, accent: rune::C
             ))
             .w_full()
             .wrap()
-            .font(type_::LABEL)
+            .font(BODY_TEXT)
             .color(theme.text_secondary),
         );
     }
@@ -1256,7 +1400,7 @@ fn model_library_row(
     row()
         .key(format!("model-library-{index}"))
         .w_full()
-        .min_h(42.0)
+        .min_h(48.0)
         .center_y()
         .gap(8.0)
         .child(el().size(6.0, 6.0).radius(3.0).fill(if selected {
@@ -1274,7 +1418,11 @@ fn model_library_row(
         .child(library_action_button(
             format!("model-use-{index}"),
             select_label,
-            selected,
+            if selected {
+                ButtonTone::Primary
+            } else {
+                ButtonTone::Secondary
+            },
             theme,
             accent,
             move |state| select_model_entry(state, select_entry.clone()),
@@ -1282,7 +1430,11 @@ fn model_library_row(
         .child(library_action_button(
             format!("model-delete-{index}"),
             delete_label,
-            pending,
+            if pending {
+                ButtonTone::DangerFilled
+            } else {
+                ButtonTone::Danger
+            },
             theme,
             accent,
             move |state| request_delete_model(state, delete_entry.clone()),
@@ -1292,7 +1444,7 @@ fn model_library_row(
 fn library_action_button<F>(
     key: String,
     label: &'static str,
-    active: bool,
+    tone: ButtonTone,
     theme: tok::Theme,
     accent: rune::Color,
     action: F,
@@ -1300,27 +1452,28 @@ fn library_action_button<F>(
 where
     F: Fn(&mut SettingsWindowState) + 'static,
 {
+    let palette = button_palette(tone, theme, accent);
     row()
         .key(key)
-        .h(30.0)
-        .px(12.0)
+        .h(44.0)
+        .px(14.0)
         .center()
-        .radius(8.0)
-        .fill(if active { accent } else { theme.control_off })
-        .hover_fill(if active {
-            accent.alpha(0.88)
-        } else {
-            theme.hover
-        })
+        .radius(10.0)
+        .fill(palette.fill)
+        .hover_fill(palette.hover)
+        .press(palette.press)
+        .focus_ring(2.0, 2.0, accent)
+        .focus_ring_radius(10.0)
         .role("button")
         .label(label)
         .focusable(true)
         .on_press(move |state| action(state))
-        .child(text(label).font(type_::LABEL).color(if active {
-            rune::Color::WHITE
-        } else {
-            theme.text
-        }))
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(palette.foreground)
+                .truncate(),
+        )
 }
 
 fn select_model_entry(state: &mut SettingsWindowState, entry: ModelEntry) {
@@ -1344,6 +1497,7 @@ fn request_delete_model(state: &mut SettingsWindowState, entry: ModelEntry) {
             )
             .to_owned(),
         );
+        state.import_status_tone = StatusTone::Neutral;
         return;
     }
 
@@ -1355,21 +1509,23 @@ fn request_delete_model(state: &mut SettingsWindowState, entry: ModelEntry) {
                 state.settings.model_choice = ModelChoice::Auto;
             }
             state.pending_delete = None;
-            state.import_status = Some(if lang == Lang::Chinese {
-                format!("已删除：{}", entry.name)
-            } else {
-                format!("Deleted: {}", entry.name)
-            });
+            state.import_status = Some(detail_message(
+                lang,
+                DetailMessage::ModelDeleted,
+                &entry.name,
+            ));
+            state.import_status_tone = StatusTone::Success;
             sync_settings(state);
             persist(state);
         }
         Err(error) => {
             state.pending_delete = None;
-            state.import_status = Some(if lang == Lang::Chinese {
-                format!("删除失败：{error:#}")
-            } else {
-                format!("Delete failed: {error:#}")
-            });
+            state.import_status = Some(detail_message(
+                lang,
+                DetailMessage::ModelDeleteFailed,
+                &format!("{error:#}"),
+            ));
+            state.import_status_tone = StatusTone::Error;
         }
     }
 }
@@ -1396,62 +1552,73 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
         .key("model-card")
         .child(section_title(tr(lang, "模型选择", "Model Source"), theme))
         .child(
-            row()
+            col()
                 .key("model-choices")
                 .w_full()
                 .gap(6.0)
-                .child(model_choice_button(
-                    "auto",
-                    tr(lang, "自动", "Auto"),
-                    ModelChoice::Auto,
-                    state.settings.model_choice,
-                    true,
-                    theme,
-                    accent,
-                ))
-                .child(model_choice_button(
-                    "standard",
-                    tr(lang, "标准", "Standard"),
-                    ModelChoice::Standard,
-                    state.settings.model_choice,
-                    true,
-                    theme,
-                    accent,
-                ))
-                .child(model_choice_button(
-                    "keyboard",
-                    tr(lang, "键盘", "Keyboard"),
-                    ModelChoice::Keyboard,
-                    state.settings.model_choice,
-                    true,
-                    theme,
-                    accent,
-                ))
-                .child(model_choice_button(
-                    "gamepad",
-                    tr(lang, "手柄", "Gamepad"),
-                    ModelChoice::Gamepad,
-                    state.settings.model_choice,
-                    true,
-                    theme,
-                    accent,
-                ))
-                .child(model_choice_button(
-                    "custom",
-                    tr(lang, "自定义", "Custom"),
-                    ModelChoice::Custom,
-                    state.settings.model_choice,
-                    custom_available,
-                    theme,
-                    accent,
-                )),
+                .child(
+                    row()
+                        .key("model-choices-primary")
+                        .w_full()
+                        .gap(6.0)
+                        .child(model_choice_button(
+                            "auto",
+                            tr(lang, "自动", "Auto"),
+                            ModelChoice::Auto,
+                            state.settings.model_choice,
+                            true,
+                            theme,
+                            accent,
+                        ))
+                        .child(model_choice_button(
+                            "standard",
+                            tr(lang, "标准", "Standard"),
+                            ModelChoice::Standard,
+                            state.settings.model_choice,
+                            true,
+                            theme,
+                            accent,
+                        ))
+                        .child(model_choice_button(
+                            "keyboard",
+                            tr(lang, "键盘", "Keyboard"),
+                            ModelChoice::Keyboard,
+                            state.settings.model_choice,
+                            true,
+                            theme,
+                            accent,
+                        )),
+                )
+                .child(
+                    row()
+                        .key("model-choices-secondary")
+                        .w_full()
+                        .gap(6.0)
+                        .child(model_choice_button(
+                            "gamepad",
+                            tr(lang, "手柄", "Gamepad"),
+                            ModelChoice::Gamepad,
+                            state.settings.model_choice,
+                            true,
+                            theme,
+                            accent,
+                        ))
+                        .child(model_choice_button(
+                            "custom",
+                            tr(lang, "自定义", "Custom"),
+                            ModelChoice::Custom,
+                            state.settings.model_choice,
+                            custom_available,
+                            theme,
+                            accent,
+                        )),
+                ),
         )
         .child(
-            row()
+            col()
                 .key("import-row")
                 .w_full()
-                .center_y()
-                .gap(10.0)
+                .gap(8.0)
                 .child(
                     action_button(
                         "import-model",
@@ -1460,21 +1627,20 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
                         } else {
                             tr(lang, "导入模型…", "Import Model…")
                         },
-                        false,
+                        ButtonTone::Secondary,
                         theme,
                         accent,
                         start_import,
                     )
                     .disabled(importing)
-                    .w(112.0),
+                    .w_full(),
                 )
                 .child(
                     text(custom_status)
-                        .grow(1.0)
+                        .w_full()
                         .wrap()
-                        .align(Align::End)
-                        .font(type_::LABEL)
-                        .color(theme.text_secondary),
+                        .font(BODY_TEXT)
+                        .color(status_color(state.import_status_tone, theme)),
                 ),
         );
 
@@ -1565,14 +1731,14 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
             text(tr(lang, "降低帧率或渲染质量可减少 CPU 与 GPU 占用；空闲时不会持续重绘。", "Lower the frame rate or render quality to reduce CPU and GPU usage; idle frames are not redrawn continuously."))
                 .w_full()
                 .wrap()
-                .font(type_::LABEL)
+                .font(BODY_TEXT)
                 .color(theme.text_secondary),
         )
         .child(
             text(tr(lang, "关闭鼠标输入和悬停淡出后，程序不再追踪全局鼠标移动。", "Global mouse tracking stops when both mouse input and hover fade are disabled."))
                 .w_full()
                 .wrap()
-                .font(type_::LABEL)
+                .font(BODY_TEXT)
                 .color(theme.text_secondary),
         );
 
@@ -1585,7 +1751,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
             )
             .w_full()
             .wrap()
-            .font(type_::LABEL)
+            .font(BODY_TEXT)
             .color(theme.text_secondary),
         )
         .child(slider_row(SliderRow {
@@ -1622,7 +1788,7 @@ fn appearance_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
             text(tr(lang, "CPU 与 GPU 预算共同限制像素吞吐并参与帧时间自适应；GPU 预算不依赖厂商驱动接口。", "CPU and GPU budgets cap pixel throughput and participate in frame-time adaptation. GPU budgeting does not depend on vendor driver APIs."))
                 .w_full()
                 .wrap()
-                .font(type_::LABEL)
+                .font(BODY_TEXT)
                 .color(theme.text_secondary),
         );
 
@@ -1857,7 +2023,7 @@ fn input_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) ->
             text(tr(lang, "若手柄静止时猫爪仍抖动，可适当提高死区；需要更灵敏时则降低。", "Raise the dead zone if the paws jitter while the stick is idle; lower it for faster response."))
                 .w_full()
                 .wrap()
-                .font(type_::LABEL)
+                .font(BODY_TEXT)
                 .color(theme.text_secondary),
         );
 
@@ -1873,7 +2039,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
     let lang = state.lang();
     let update_status = if let Some(info) = &state.update_info {
         format!(
-            "{} v{} {} v{} ({})",
+            "{} v{} · {} v{} · {}",
             tr(lang, "发现新版本", "New version"),
             info.latest_version,
             tr(lang, "当前版本", "current"),
@@ -1887,15 +2053,23 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
     } else {
         state.update_status.label(lang)
     };
+    let checking_update = matches!(state.update_status, UpdateStatus::Checking);
+    let update_tone = state.update_status.tone();
+    let check_update_label = if checking_update {
+        tr(lang, "正在检查更新…", "Checking for updates…")
+    } else {
+        tr(lang, "检查更新", "Check for Updates")
+    };
     let mut update_actions = row().key("update-actions").w_full().gap(10.0).child(
         action_button(
             "check-update",
-            tr(lang, "检查更新", "Check for Updates"),
-            false,
+            check_update_label,
+            ButtonTone::Secondary,
             theme,
             accent,
             start_update_check,
         )
+        .disabled(checking_update)
         .grow(1.0),
     );
     if state.update_info.is_some() {
@@ -1903,7 +2077,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
             action_button(
                 "download-update",
                 tr(lang, "下载更新", "Download Update"),
-                true,
+                ButtonTone::Primary,
                 theme,
                 accent,
                 download_update,
@@ -1981,8 +2155,8 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
             text(update_status)
                 .w_full()
                 .wrap()
-                .font(type_::LABEL)
-                .color(theme.text_secondary),
+                .font(BODY_TEXT)
+                .color(status_color(update_tone, theme)),
         );
 
     let session_characters = state.typing_session_characters;
@@ -2009,7 +2183,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
                         .gap(2.0)
                         .child(
                             text(format!("{session_characters} {}", tr(lang, "字符", "chars")))
-                                .font(APP_TITLE)
+                                .font(METRIC)
                                 .color(theme.text),
                         )
                         .child(
@@ -2024,7 +2198,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
                         .gap(2.0)
                         .child(
                             text(format!("{total_characters} {}", tr(lang, "字符", "chars")))
-                                .font(APP_TITLE)
+                                .font(METRIC)
                                 .color(theme.text),
                         )
                         .child(
@@ -2038,14 +2212,14 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
             text(tr(lang, "仅保存字符数量，不保存输入内容；开启后会短暂读取焦点控件文本，切换窗口或密码控件时清零", "Only counts are stored, never input content. When enabled, focused text is read briefly and cleared when switching windows or to password controls."))
                 .w_full()
                 .wrap()
-                .font(type_::LABEL)
+                .font(BODY_TEXT)
                 .color(theme.text_secondary),
         )
         .child(
             action_button(
                 "clear-typing-stats",
                 tr(lang, "清除统计", "Clear Statistics"),
-                false,
+                ButtonTone::Danger,
                 theme,
                 accent,
                 clear_typing_stats,
@@ -2067,7 +2241,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
                     "从上一代 BongoCat 迁移",
                     "Migrate from Legacy BongoCat",
                 ),
-                false,
+                ButtonTone::Secondary,
                 theme,
                 accent,
                 start_legacy_migration,
@@ -2101,12 +2275,12 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
             }))
             .w_full()
             .wrap()
-            .font(type_::LABEL)
-            .color(theme.text_secondary),
+            .font(BODY_TEXT)
+            .color(status_color(state.system_status_tone, theme)),
         )
         .child(
             text(format!(
-                "{}：{}",
+                "{}: {}",
                 if crate::config::portable_mode() {
                     tr(lang, "便携设置", "Portable Settings")
                 } else {
@@ -2116,7 +2290,7 @@ fn system_page(state: &SettingsWindow, theme: tok::Theme, accent: rune::Color) -
             ))
             .w_full()
             .wrap()
-            .font(type_::LABEL)
+            .font(BODY_TEXT)
             .color(theme.text_secondary),
         );
 
@@ -2146,6 +2320,7 @@ fn pending_api_request_text(lang: Lang, app: &str) -> String {
 fn api_authorization_card(app: &str, lang: Lang, theme: tok::Theme, accent: rune::Color) -> El {
     card(theme)
         .key("action-api-authorization-card")
+        .border(1.5, accent)
         .child(section_title(
             tr(lang, "待授权请求", "Pending Authorization Request"),
             theme,
@@ -2154,7 +2329,7 @@ fn api_authorization_card(app: &str, lang: Lang, theme: tok::Theme, accent: rune
             text(pending_api_request_text(lang, app))
                 .w_full()
                 .wrap()
-                .font(type_::LABEL)
+                .font(BODY_TEXT)
                 .color(theme.text),
         )
         .child(
@@ -2165,7 +2340,7 @@ fn api_authorization_card(app: &str, lang: Lang, theme: tok::Theme, accent: rune
                     action_button(
                         "action-api-allow",
                         tr(lang, "允许", "Allow"),
-                        true,
+                        ButtonTone::Primary,
                         theme,
                         accent,
                         approve_pending_api_authorization,
@@ -2176,7 +2351,7 @@ fn api_authorization_card(app: &str, lang: Lang, theme: tok::Theme, accent: rune
                     action_button(
                         "action-api-deny",
                         tr(lang, "拒绝", "Deny"),
-                        false,
+                        ButtonTone::Secondary,
                         theme,
                         accent,
                         deny_pending_api_authorization,
@@ -2209,26 +2384,23 @@ fn action_api_card(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
             accent,
         ))
         .child(
-            text(format!(
-                "{}: {}",
-                tr(lang, "接口地址", "Endpoint"),
-                crate::action_api::LISTEN_ADDR
-            ))
-            .w_full()
-            .wrap()
-            .font(type_::LABEL)
-            .color(theme.text),
-        )
-        .child(
-            text(tr(
-                lang,
-                "允许已授权的本地应用通过仅限本机的 HTTP API 控制猫咪动作。",
-                "Allow authorized local apps to control the cat through a loopback-only HTTP API.",
-            ))
-            .w_full()
-            .wrap()
-            .font(type_::LABEL)
-            .color(theme.text_secondary),
+            row()
+                .w_full()
+                .min_h(22.0)
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text(format!("{}:", tr(lang, "接口地址", "Endpoint")))
+                        .font(type_::LABEL)
+                        .color(theme.text_secondary),
+                )
+                .child(
+                    text(crate::action_api::LISTEN_ADDR)
+                        .grow(1.0)
+                        .truncate()
+                        .font(ENDPOINT_TEXT)
+                        .color(theme.text),
+                ),
         )
         .child(
             text(tr(
@@ -2238,11 +2410,11 @@ fn action_api_card(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
             ))
             .w_full()
             .wrap()
-            .font(type_::LABEL)
+            .font(BODY_TEXT)
             .color(theme.text_secondary),
         );
 
-    if enabled && !crate::action_api::is_running() {
+    if enabled && !rune::is_headless() && !crate::action_api::is_running() {
         card = card.child(
             text(tr(
                 lang,
@@ -2251,8 +2423,8 @@ fn action_api_card(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
             ))
             .w_full()
             .wrap()
-            .font(type_::LABEL)
-            .color(theme.text_secondary),
+            .font(BODY_TEXT)
+            .color(status_color(StatusTone::Error, theme)),
         );
     }
 
@@ -2270,7 +2442,7 @@ fn action_api_card(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
             ))
             .w_full()
             .wrap()
-            .font(type_::LABEL)
+            .font(BODY_TEXT)
             .color(theme.text_secondary),
         );
     } else {
@@ -2280,7 +2452,7 @@ fn action_api_card(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
                 row()
                     .key(format!("action-api-app-{index}"))
                     .w_full()
-                    .min_h(38.0)
+                    .min_h(48.0)
                     .center_y()
                     .gap(8.0)
                     .child(el().size(6.0, 6.0).radius(3.0).fill(accent))
@@ -2307,8 +2479,8 @@ fn action_api_card(state: &SettingsWindow, theme: tok::Theme, accent: rune::Colo
             text(status.clone())
                 .w_full()
                 .wrap()
-                .font(type_::LABEL)
-                .color(theme.text_secondary),
+                .font(BODY_TEXT)
+                .color(status_color(state.api_status_tone, theme)),
         );
     }
     card
@@ -2324,19 +2496,28 @@ fn api_action_button<F>(
 where
     F: Fn(&mut SettingsWindowState, &mut Tx) + 'static,
 {
+    let palette = button_palette(ButtonTone::Danger, theme, accent);
     row()
         .key(key)
-        .h(30.0)
-        .px(12.0)
+        .h(44.0)
+        .px(14.0)
         .center()
-        .radius(8.0)
-        .fill(theme.control_off)
-        .hover_fill(theme.hover)
+        .radius(10.0)
+        .fill(palette.fill)
+        .hover_fill(palette.hover)
+        .press(palette.press)
+        .focus_ring(2.0, 2.0, accent)
+        .focus_ring_radius(10.0)
         .role("button")
         .label(label)
         .focusable(true)
         .on_press_tx(move |state: &mut SettingsWindowState, tx: &mut Tx| action(state, tx))
-        .child(text(label).font(type_::LABEL).color(accent).truncate())
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(palette.foreground)
+                .truncate(),
+        )
 }
 
 fn refresh_api_settings(state: &mut SettingsWindowState) {
@@ -2354,6 +2535,7 @@ fn approve_pending_api_authorization(state: &mut SettingsWindowState, tx: &mut T
             refresh_api_settings(state);
             state.pending_api_auth = None;
             state.api_status = Some(tr(lang, "已保存授权", "Authorization saved").to_owned());
+            state.api_status_tone = StatusTone::Success;
         }
         Err(error) => {
             eprintln!("批准第三方应用授权失败: {error:#}");
@@ -2373,6 +2555,7 @@ fn approve_pending_api_authorization(state: &mut SettingsWindowState, tx: &mut T
                 )
                 .to_owned()
             });
+            state.api_status_tone = StatusTone::Error;
         }
     }
     tx.instant();
@@ -2400,6 +2583,11 @@ fn deny_pending_api_authorization(state: &mut SettingsWindowState, tx: &mut Tx) 
         )
         .to_owned(),
     );
+    state.api_status_tone = if denied {
+        StatusTone::Neutral
+    } else {
+        StatusTone::Error
+    };
     tx.instant();
 }
 
@@ -2409,6 +2597,7 @@ fn revoke_api_app(state: &mut SettingsWindowState, tx: &mut Tx, app: String) {
         Ok(()) => {
             refresh_api_settings(state);
             state.api_status = Some(tr(lang, "已撤销授权", "Authorization revoked").to_owned());
+            state.api_status_tone = StatusTone::Success;
         }
         Err(error) => {
             eprintln!("撤销第三方应用授权失败: {error:#}");
@@ -2420,6 +2609,7 @@ fn revoke_api_app(state: &mut SettingsWindowState, tx: &mut Tx, app: String) {
                 )
                 .to_owned(),
             );
+            state.api_status_tone = StatusTone::Error;
         }
     }
     tx.instant();
@@ -2473,19 +2663,27 @@ fn language_choice_button(
     accent: rune::Color,
 ) -> El {
     let active = language == selected;
+    let palette = button_palette(
+        if active {
+            ButtonTone::Primary
+        } else {
+            ButtonTone::Secondary
+        },
+        theme,
+        accent,
+    );
     col()
         .key(key)
         .grow(1.0)
         .h(56.0)
         .center()
         .gap(1.0)
-        .radius(9.0)
-        .fill(if active { accent } else { theme.control_off })
-        .hover_fill(if active {
-            accent.alpha(0.88)
-        } else {
-            theme.hover
-        })
+        .radius(10.0)
+        .fill(palette.fill)
+        .hover_fill(palette.hover)
+        .press(palette.press)
+        .focus_ring(2.0, 2.0, accent)
+        .focus_ring_radius(10.0)
         .role("button")
         .label(primary)
         .focusable(true)
@@ -2498,11 +2696,7 @@ fn language_choice_button(
                 .align(Align::Center)
                 .truncate()
                 .font(LANGUAGE_TITLE)
-                .color(if active {
-                    rune::Color::WHITE
-                } else {
-                    theme.text
-                }),
+                .color(palette.foreground),
         )
         .child(
             text(secondary)
@@ -2511,7 +2705,7 @@ fn language_choice_button(
                 .truncate()
                 .font(type_::LABEL)
                 .color(if active {
-                    rune::Color::WHITE.alpha(0.76)
+                    rune::Color::WHITE.alpha(0.92)
                 } else {
                     theme.text_secondary
                 }),
@@ -2528,11 +2722,13 @@ fn set_language(state: &mut SettingsWindowState, tx: &mut Tx, language: Language
 fn compact_chip(label: &'static str, theme: tok::Theme, accent: rune::Color) -> El {
     row()
         .h(26.0)
-        .px(9.0)
+        .px(10.0)
         .center_y()
+        .gap(7.0)
         .radius(13.0)
-        .fill(theme.control_off)
-        .child(text(label).font(type_::LABEL).color(accent))
+        .fill(accent.alpha(0.10))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(accent))
+        .child(text(label).font(type_::LABEL).color(theme.text))
 }
 
 fn set_settings_section(state: &mut SettingsWindowState, section: SettingsSection) {
@@ -2592,20 +2788,22 @@ fn settings_poll(state: &mut SettingsWindow, _now: f64, tx: &mut Tx) -> bool {
                 state.settings.custom_model_path = Some(imported.inp_path);
                 state.settings.custom_model_name = Some(imported.name.clone());
                 state.settings.model_choice = ModelChoice::Custom;
-                state.import_status = Some(if lang == Lang::Chinese {
-                    format!("已导入：{}", imported.name)
-                } else {
-                    format!("Imported: {}", imported.name)
-                });
+                state.import_status = Some(detail_message(
+                    lang,
+                    DetailMessage::ModelImported,
+                    &imported.name,
+                ));
+                state.import_status_tone = StatusTone::Success;
                 sync_settings(state);
                 persist(state);
             }
             Err(error) => {
-                state.import_status = Some(if lang == Lang::Chinese {
-                    format!("导入失败：{error}")
-                } else {
-                    format!("Import failed: {error}")
-                });
+                state.import_status = Some(detail_message(
+                    lang,
+                    DetailMessage::ModelImportFailed,
+                    &error,
+                ));
+                state.import_status_tone = StatusTone::Error;
             }
         }
         changed = true;
@@ -2662,12 +2860,11 @@ fn settings_close_request(state: &mut SettingsWindow, _tx: &mut Tx) -> CloseResp
 fn card(theme: tok::Theme) -> El {
     col()
         .w_full()
-        .padding(16.0)
+        .padding(CARD_PADDING)
         .gap(10.0)
         .radius(16.0)
         .fill(theme.card)
         .border(1.0, theme.card_border)
-        .shadow(0.0, 12.0, theme.shadow_soft)
 }
 
 fn section_title(label: &'static str, theme: tok::Theme) -> El {
@@ -2678,19 +2875,10 @@ fn section_title(label: &'static str, theme: tok::Theme) -> El {
 }
 
 fn status_chip(label: &'static str, lang: Lang, theme: tok::Theme, accent: rune::Color) -> El {
-    row()
-        .h(26.0)
-        .px(10.0)
-        .center_y()
-        .gap(7.0)
-        .radius(13.0)
-        .fill(accent.alpha(0.12))
-        .child(el().size(7.0, 7.0).radius(4.0).fill(accent))
-        .child(text(label).font(type_::LABEL).color(theme.text))
-        .label(format!(
-            "{}: {label}",
-            tr(lang, "当前输入", "Current input")
-        ))
+    compact_chip(label, theme, accent).label(format!(
+        "{}: {label}",
+        tr(lang, "当前输入", "Current input")
+    ))
 }
 
 #[derive(Clone, Copy)]
@@ -2733,7 +2921,7 @@ fn toggle_row(
                 .radius(9.0)
                 .absolute(knob_x, 2.0)
                 .fill(theme.knob)
-                .shadow(0.0, 2.0, theme.knob_shadow),
+                .shadow(1.0, 2.0, theme.knob_shadow),
         );
 
     row()
@@ -2742,10 +2930,13 @@ fn toggle_row(
         .min_h(46.0)
         .center_y()
         .gap(14.0)
+        .radius(10.0)
         .role("switch")
         .label(title)
         .checked(value)
         .focusable(true)
+        .focus_ring(2.0, 2.0, accent)
+        .focus_ring_radius(10.0)
         .on_press(move |state: &mut SettingsWindowState| toggle_field(state, field))
         .child(
             col()
@@ -2755,7 +2946,7 @@ fn toggle_row(
                 .child(
                     text(description)
                         .wrap()
-                        .font(type_::LABEL)
+                        .font(BODY_TEXT)
                         .color(theme.text_secondary),
                 ),
         )
@@ -2784,9 +2975,9 @@ fn slider_row(spec: SliderRow) -> El {
         on_live,
         on_commit,
     } = spec;
-    let width = 326.0;
+    let width = CARD_INNER_WIDTH;
     let knob = 18.0;
-    let hit_height = 32.0;
+    let hit_height = 44.0;
     let track_y = (hit_height - 4.0) / 2.0;
     let knob_y = (hit_height - knob) / 2.0;
     let travel = width - knob;
@@ -2804,7 +2995,7 @@ fn slider_row(spec: SliderRow) -> El {
                 .child(text(title).truncate().font(type_::LABEL).color(theme.text))
                 .child(
                     text(value_text)
-                        .font(type_::LABEL)
+                        .font(NUMERIC_LABEL)
                         .color(theme.text_secondary)
                         .align(Align::End)
                         .grow(1.0),
@@ -2817,6 +3008,8 @@ fn slider_row(spec: SliderRow) -> El {
                 .role("slider")
                 .label(title)
                 .focusable(true)
+                .focus_ring(2.0, 2.0, accent)
+                .focus_ring_radius(6.0)
                 .on_drag(
                     move |state: &mut SettingsWindowState, drag, tx| match drag.phase {
                         Phase::Down => {
@@ -2856,7 +3049,7 @@ fn slider_row(spec: SliderRow) -> El {
                         .radius(knob / 2.0)
                         .fill(theme.knob)
                         .border(0.5, theme.edge)
-                        .shadow(0.0, 2.0, theme.knob_shadow),
+                        .shadow(1.0, 2.0, theme.knob_shadow),
                 ),
         )
 }
@@ -2864,22 +3057,22 @@ fn slider_row(spec: SliderRow) -> El {
 fn action_button(
     key: &'static str,
     label: &'static str,
-    primary: bool,
+    tone: ButtonTone,
     theme: tok::Theme,
     accent: rune::Color,
     handler: fn(&mut SettingsWindowState, &mut Tx),
 ) -> El {
+    let palette = button_palette(tone, theme, accent);
     row()
         .key(key)
         .h(44.0)
         .center()
         .radius(11.0)
-        .fill(if primary { accent } else { theme.control_off })
-        .hover_fill(if primary {
-            accent.alpha(0.86)
-        } else {
-            theme.hover
-        })
+        .fill(palette.fill)
+        .hover_fill(palette.hover)
+        .press(palette.press)
+        .focus_ring(2.0, 2.0, accent)
+        .focus_ring_radius(11.0)
         .role("button")
         .label(label)
         .focusable(true)
@@ -2890,11 +3083,7 @@ fn action_button(
                 .align(Align::Center)
                 .truncate()
                 .font(type_::LABEL)
-                .color(if primary {
-                    rune::Color::WHITE
-                } else {
-                    theme.text
-                }),
+                .color(palette.foreground),
         )
 }
 
@@ -2908,18 +3097,26 @@ fn model_choice_button(
     accent: rune::Color,
 ) -> El {
     let active = choice == selected;
+    let palette = button_palette(
+        if active {
+            ButtonTone::Primary
+        } else {
+            ButtonTone::Secondary
+        },
+        theme,
+        accent,
+    );
     row()
         .key(key)
         .grow(1.0)
-        .h(38.0)
+        .h(44.0)
         .center()
-        .radius(9.0)
-        .fill(if active { accent } else { theme.control_off })
-        .hover_fill(if active {
-            accent.alpha(0.88)
-        } else {
-            theme.hover
-        })
+        .radius(10.0)
+        .fill(palette.fill)
+        .hover_fill(palette.hover)
+        .press(palette.press)
+        .focus_ring(2.0, 2.0, accent)
+        .focus_ring_radius(10.0)
         .role("button")
         .label(label)
         .disabled(!enabled)
@@ -2931,10 +3128,8 @@ fn model_choice_button(
                 .align(Align::Center)
                 .truncate()
                 .font(type_::LABEL)
-                .color(if active {
-                    rune::Color::WHITE
-                } else if enabled {
-                    theme.text
+                .color(if enabled {
+                    palette.foreground
                 } else {
                     theme.text_secondary
                 }),
@@ -3034,12 +3229,14 @@ fn start_legacy_migration(state: &mut SettingsWindowState, tx: &mut Tx) {
             )
             .to_owned(),
         );
+        state.system_status_tone = StatusTone::Neutral;
         tx.instant();
         return;
     };
     match crate::legacy_migration::migrate(state.settings.clone(), &source, lang) {
         Ok(result) => {
             let mut summary = result.summary(lang);
+            let mut tone = StatusTone::Success;
             let legacy_autostart = result.legacy_autostart;
             state.settings = result.settings;
             if let Some(enabled) = legacy_autostart {
@@ -3053,26 +3250,28 @@ fn start_legacy_migration(state: &mut SettingsWindowState, tx: &mut Tx) {
                         });
                     }
                     Err(error) => {
-                        let error_note = if lang == Lang::Chinese {
-                            format!("；开机自启迁移失败：{error:#}")
-                        } else {
-                            format!("; launch-at-login migration failed: {error:#}")
-                        };
-                        summary.push_str(&error_note);
+                        tone = StatusTone::Error;
+                        summary.push_str(&detail_message(
+                            lang,
+                            DetailMessage::AutostartMigrationFailed,
+                            &format!("{error:#}"),
+                        ));
                     }
                 }
             }
             state.system_status = Some(summary);
+            state.system_status_tone = tone;
             state.legacy_available = true;
             sync_settings(state);
             persist(state);
         }
         Err(error) => {
-            state.system_status = Some(if lang == Lang::Chinese {
-                format!("上一代迁移失败：{error:#}")
-            } else {
-                format!("Legacy migration failed: {error:#}")
-            });
+            state.system_status = Some(detail_message(
+                lang,
+                DetailMessage::LegacyMigrationFailed,
+                &format!("{error:#}"),
+            ));
+            state.system_status_tone = StatusTone::Error;
         }
     }
     tx.instant();
@@ -3101,6 +3300,7 @@ fn start_import(state: &mut SettingsWindowState, _tx: &mut Tx) {
     let (sender, receiver) = mpsc::channel();
     state.import_receiver = Some(receiver);
     state.import_status = Some(tr(lang, "正在转换模型…", "Converting model…").to_owned());
+    state.import_status_tone = StatusTone::Neutral;
     let spawn = thread::Builder::new()
         .name("bongo-model-import".to_owned())
         .spawn(move || {
@@ -3109,11 +3309,12 @@ fn start_import(state: &mut SettingsWindowState, _tx: &mut Tx) {
         });
     if let Err(error) = spawn {
         state.import_receiver = None;
-        state.import_status = Some(if lang == Lang::Chinese {
-            format!("无法启动模型导入线程：{error}")
-        } else {
-            format!("Unable to start the model-import thread: {error}")
-        });
+        state.import_status = Some(detail_message(
+            lang,
+            DetailMessage::ModelImportFailed,
+            &error.to_string(),
+        ));
+        state.import_status_tone = StatusTone::Error;
     }
 }
 
@@ -3210,6 +3411,7 @@ fn toggle_field(state: &mut SettingsWindowState, field: ToggleField) {
             persist(state);
             state.pending_api_auth = state.shared.pending_api_auth();
             state.api_status = None;
+            state.api_status_tone = StatusTone::Neutral;
         }
         ToggleField::AutoCheckUpdates => {
             state.settings.auto_check_updates = !state.settings.auto_check_updates;
@@ -3671,9 +3873,134 @@ mod tests {
     }
 
     #[test]
+    fn settings_controls_align_and_keep_touch_targets() {
+        let settings = Settings {
+            auto_check_updates: false,
+            ..Settings::default()
+        };
+        let state = SettingsWindow::new(Shared::new(settings));
+        let mut runtime = rune::Runtime::new(
+            state,
+            settings_view,
+            (SETTINGS_WIDTH, SETTINGS_HEIGHT),
+            rune::Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        let elements = runtime.elements();
+        let display_card = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some("display-card"))
+            .expect("display card");
+        let expected_slider_x = display_card.rect[0] + CARD_PADDING;
+        for key in ["size-slider", "global-opacity-slider"] {
+            let slider = elements
+                .iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            assert!((slider.rect[0] - expected_slider_x).abs() < 1.0);
+            assert!((slider.rect[2] - CARD_INNER_WIDTH).abs() < 1.0);
+        }
+        for track in elements
+            .iter()
+            .filter(|element| element.key.as_deref() == Some("track-hit"))
+        {
+            assert!(track.rect[3] >= 44.0, "slider target is {:?}", track.rect);
+            assert!((track.rect[2] - CARD_INNER_WIDTH).abs() < 1.0);
+        }
+        for key in ["auto", "standard", "keyboard", "gamepad", "custom"] {
+            let button = elements
+                .iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing model button {key}"));
+            assert!(button.rect[3] >= 44.0, "{key} target is {:?}", button.rect);
+            assert!(button.rect[0] + button.rect[2] <= SETTINGS_WIDTH + 1.0);
+        }
+        let quit = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some("quit"))
+            .expect("quit button");
+        let done = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some("hide-settings"))
+            .expect("done button");
+        assert!((quit.rect[0] - SETTINGS_PADDING).abs() < 1.0);
+        assert!((done.rect[0] + done.rect[2] - (SETTINGS_WIDTH - SETTINGS_PADDING)).abs() < 1.0);
+        assert_eq!(quit.rect[2], 156.0);
+        assert_eq!(done.rect[2], 156.0);
+    }
+
+    #[test]
+    fn settings_pages_never_overflow_in_any_language() {
+        for language in [
+            Language::English,
+            Language::ChineseSimplified,
+            Language::ChineseTraditional,
+            Language::Japanese,
+            Language::Korean,
+        ] {
+            for section in SettingsSection::ALL {
+                let settings = Settings {
+                    auto_check_updates: false,
+                    language,
+                    ..Settings::default()
+                };
+                let mut state = SettingsWindow::new(Shared::new(settings));
+                state.section = section;
+                let mut runtime = rune::Runtime::new(
+                    state,
+                    settings_view,
+                    (SETTINGS_WIDTH, SETTINGS_HEIGHT),
+                    rune::Env::new(false, 1.0),
+                );
+                runtime.frame(0.0);
+                for element in runtime.elements() {
+                    let right = element.rect[0] + element.rect[2];
+                    assert!(
+                        right <= SETTINGS_WIDTH + 1.0,
+                        "overflow in {language:?} {:?}: key={:?} rect={:?}",
+                        section,
+                        element.key,
+                        element.rect
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn primary_and_semantic_colors_meet_contrast_targets() {
+        fn contrast_ratio(left: rune::Color, right: rune::Color) -> f32 {
+            fn luminance(color: rune::Color) -> f32 {
+                0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+            }
+            let left = luminance(left);
+            let right = luminance(right);
+            (left.max(right) + 0.05) / (left.min(right) + 0.05)
+        }
+
+        assert!(contrast_ratio(primary_fill(), rune::Color::WHITE) >= 4.5);
+        assert!(contrast_ratio(danger_fill(), rune::Color::WHITE) >= 4.5);
+        for dark in [false, true] {
+            let theme = tok::theme(dark);
+            assert!(contrast_ratio(primary_fill(), theme.card) >= 3.0);
+            assert!(contrast_ratio(danger_fill(), theme.card) >= 3.0);
+            assert!(contrast_ratio(status_color(StatusTone::Success, theme), theme.card) >= 4.5);
+            assert!(contrast_ratio(status_color(StatusTone::Error, theme), theme.card) >= 4.5);
+        }
+    }
+
+    #[test]
     fn settings_open_on_the_appearance_page() {
         assert_eq!(SettingsSection::default(), SettingsSection::Appearance);
         assert_eq!(SettingsSection::ALL.len(), 4);
+        assert_eq!(
+            SettingsSection::Appearance.label(Lang::English),
+            "Appearance & Models"
+        );
+        assert_eq!(
+            SettingsSection::Appearance.nav_label(Lang::English),
+            "Appearance"
+        );
     }
 
     #[test]

@@ -66,7 +66,7 @@ impl Language {
 
     pub fn label(self, ui: Lang) -> &'static str {
         match self {
-            Self::Auto => tr(ui, "跟随系统", "System"),
+            Self::Auto => tr(ui, "跟随系统", "Follow System"),
             Self::English => tr(ui, "英文", "English"),
             Self::ChineseSimplified => tr(ui, "简体中文", "Simplified Chinese"),
             Self::ChineseTraditional => tr(ui, "繁體中文", "Traditional Chinese"),
@@ -95,6 +95,82 @@ fn localized(ui: Lang, english: &str) -> Option<&'static str> {
             Lang::Korean => entry.korean,
             Lang::English | Lang::Chinese => unreachable!(),
         })
+}
+
+/// Dynamic status messages that need a localized prefix around runtime detail text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetailMessage {
+    UpdateCheckFailed,
+    ModelImported,
+    ModelImportFailed,
+    ModelDeleted,
+    ModelDeleteFailed,
+    AutostartMigrationFailed,
+    LegacyMigrationFailed,
+    CustomModelMigrationFailed,
+}
+
+pub fn detail_message(lang: Lang, kind: DetailMessage, detail: &str) -> String {
+    match kind {
+        DetailMessage::UpdateCheckFailed => match lang {
+            Lang::Chinese => format!("更新检查失败：{detail}"),
+            Lang::English => format!("Update check failed: {detail}"),
+            Lang::ChineseTraditional => format!("檢查更新失敗：{detail}"),
+            Lang::Japanese => format!("アップデートの確認に失敗しました：{detail}"),
+            Lang::Korean => format!("업데이트 확인 실패: {detail}"),
+        },
+        DetailMessage::ModelImported => match lang {
+            Lang::Chinese => format!("已导入：{detail}"),
+            Lang::English => format!("Imported: {detail}"),
+            Lang::ChineseTraditional => format!("已匯入：{detail}"),
+            Lang::Japanese => format!("インポートしました：{detail}"),
+            Lang::Korean => format!("가져왔습니다: {detail}"),
+        },
+        DetailMessage::ModelImportFailed => match lang {
+            Lang::Chinese => format!("导入失败：{detail}"),
+            Lang::English => format!("Import failed: {detail}"),
+            Lang::ChineseTraditional => format!("匯入失敗：{detail}"),
+            Lang::Japanese => format!("インポートに失敗しました：{detail}"),
+            Lang::Korean => format!("가져오기 실패: {detail}"),
+        },
+        DetailMessage::ModelDeleted => match lang {
+            Lang::Chinese => format!("已删除：{detail}"),
+            Lang::English => format!("Deleted: {detail}"),
+            Lang::ChineseTraditional => format!("已刪除：{detail}"),
+            Lang::Japanese => format!("削除しました：{detail}"),
+            Lang::Korean => format!("삭제했습니다: {detail}"),
+        },
+        DetailMessage::ModelDeleteFailed => match lang {
+            Lang::Chinese => format!("删除失败：{detail}"),
+            Lang::English => format!("Delete failed: {detail}"),
+            Lang::ChineseTraditional => format!("刪除失敗：{detail}"),
+            Lang::Japanese => format!("削除に失敗しました：{detail}"),
+            Lang::Korean => format!("삭제 실패: {detail}"),
+        },
+        DetailMessage::AutostartMigrationFailed => match lang {
+            Lang::Chinese => format!("；开机自启迁移失败：{detail}"),
+            Lang::English => format!("; launch-at-login migration failed: {detail}"),
+            Lang::ChineseTraditional => format!("；開機自啟動遷移失敗：{detail}"),
+            Lang::Japanese => format!("；ログイン時の自動起動の移行に失敗しました：{detail}"),
+            Lang::Korean => format!("; 로그인 시 자동 실행 마이그레이션 실패: {detail}"),
+        },
+        DetailMessage::LegacyMigrationFailed => match lang {
+            Lang::Chinese => format!("上一代迁移失败：{detail}"),
+            Lang::English => format!("Legacy migration failed: {detail}"),
+            Lang::ChineseTraditional => format!("上一代遷移失敗：{detail}"),
+            Lang::Japanese => format!("旧バージョンからの移行に失敗しました：{detail}"),
+            Lang::Korean => format!("이전 버전 마이그레이션 실패: {detail}"),
+        },
+        DetailMessage::CustomModelMigrationFailed => match lang {
+            Lang::Chinese => format!("当前自定义模型未能迁移：{detail}"),
+            Lang::English => format!("The current custom model could not be migrated: {detail}"),
+            Lang::ChineseTraditional => format!("目前的自訂模型未能遷移：{detail}"),
+            Lang::Japanese => format!("現在のカスタムモデルを移行できませんでした：{detail}"),
+            Lang::Korean => {
+                format!("현재 사용자 지정 모델을 마이그레이션하지 못했습니다: {detail}")
+            }
+        },
+    }
 }
 
 fn resolve_locale(locale: Option<&str>) -> Lang {
@@ -149,6 +225,7 @@ translations! {
     "A new version is available" => ("有新版本可用", "新しいバージョンがあります", "새 버전이 있습니다"),
     "Administrator startup was changed to current-user startup" => ("管理員登入時自動啟動已改為目前使用者的登入時自動啟動", "管理者の自動起動を現在のユーザーの自動起動に変更しました", "관리자 자동 실행이 현재 사용자 자동 실행으로 변경되었습니다"),
     "Always on Top" => ("始終置頂", "常に最前面", "항상 위"),
+    "Appearance" => ("外觀與模型", "外観とモデル", "외형 및 모델"),
     "Appearance & Models" => ("外觀與模型", "外観とモデル", "외형 및 모델"),
     "Auto" => ("自動", "自動", "자동"),
     "Auto model" => ("自動選擇模型", "自動モデル", "자동 모델"),
@@ -187,6 +264,7 @@ translations! {
     "Fade on Hover" => ("滑鼠移入時淡出", "マウスを重ねるとフェード", "마우스를 올리면 흐려짐"),
     "Flip the cat, background, and key layers horizontally" => ("貓咪、背景與按鍵圖層一起左右翻轉", "猫、背景、キー画像レイヤーを左右反転", "고양이, 배경, 키 레이어를 좌우로 뒤집기"),
     "Flip the cat, background, and key layers vertically" => ("貓咪、背景與按鍵圖層一起上下翻轉", "猫、背景、キー画像レイヤーを上下反転", "고양이, 배경, 키 레이어를 상하로 뒤집기"),
+    "Follow System" => ("跟隨系統", "システムに従う", "시스템 설정 따르기"),
     "Frame Rate Limit" => ("影格率上限", "フレームレート上限", "프레임률 제한"),
     "GPU Budget" => ("GPU 預算", "GPU 予算", "GPU 예산"),
     "Gamepad" => ("手把", "ゲームパッド", "게임패드"),
@@ -292,7 +370,6 @@ translations! {
     "Traditional Chinese" => ("繁體中文", "繁体字中国語", "중국어 번체"),
     // Third-party action API
     "Allow" => ("允許", "許可", "허용"),
-    "Allow authorized local apps to control the cat through a loopback-only HTTP API." => ("允許已授權的本機應用程式透過僅限本機回送的 HTTP API 控制貓咪。", "承認済みのローカルアプリが、ループバック専用の HTTP API で猫を操作できるようにします。", "승인된 로컬 앱이 루프백 전용 HTTP API로 고양이를 제어할 수 있게 허용합니다."),
     "Apps should POST to /v1/authorize and wait for approval in this window; see docs/action-api.md for the full guide." => ("應用程式應向 /v1/authorize 傳送 POST 請求，並在此視窗等待核准；完整說明請見 docs/action-api.md。", "アプリは /v1/authorize に POST し、このウィンドウで承認を待つ必要があります。詳しい手順は docs/action-api.md を参照してください。", "앱은 /v1/authorize에 POST 요청을 보낸 뒤 이 창에서 승인을 기다려야 합니다. 전체 안내는 docs/action-api.md를 참고하세요."),
     "Authorization request denied" => ("已拒絕授權請求", "承認リクエストを拒否しました", "승인 요청을 거부했습니다"),
     "Authorization request is no longer available" => ("授權請求已失效", "承認リクエストは無効になりました", "승인 요청이 더 이상 유효하지 않습니다"),
@@ -398,6 +475,26 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_status_messages_are_localized_for_every_language() {
+        assert_eq!(
+            detail_message(Lang::Japanese, DetailMessage::ModelImported, "猫"),
+            "インポートしました：猫"
+        );
+        assert_eq!(
+            detail_message(Lang::Korean, DetailMessage::UpdateCheckFailed, "timeout"),
+            "업데이트 확인 실패: timeout"
+        );
+        assert_eq!(
+            detail_message(
+                Lang::ChineseTraditional,
+                DetailMessage::CustomModelMigrationFailed,
+                "x"
+            ),
+            "目前的自訂模型未能遷移：x"
+        );
+    }
+
+    #[test]
     fn all_interface_languages_have_native_and_localized_labels() {
         for language in Language::ALL {
             assert!(!language.key().is_empty());
@@ -406,5 +503,7 @@ mod tests {
         }
         assert_eq!(Language::English.native_label(), "English");
         assert_eq!(Language::English.label(Lang::Chinese), "英文");
+        assert_eq!(Language::Auto.label(Lang::English), "Follow System");
+        assert_eq!(Language::Auto.label(Lang::Japanese), "システムに従う");
     }
 }
