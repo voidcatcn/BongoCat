@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  It is not a looping GIF. It is a native desktop pet for Windows, macOS, and Linux, built in Rust with Inox2D and Rune.
+  A native desktop pet for Windows, macOS, and Linux, built in Rust with Inox2D and Rune.
 </p>
 
 <p align="center">
@@ -58,10 +58,10 @@ Grab the latest build from [GitHub Releases](https://github.com/voidcatcn/BongoC
 
 ## Why BongoCat
 
-BongoCat is not a static overlay or a looping animation. It listens to the devices you already use and gives your desktop a small companion that actually notices what you are doing.
+BongoCat listens to the devices you already use and gives your desktop a small companion that actually notices what you are doing.
 
 - **It reacts for real.** Every key, click, and gamepad stick movement reaches the cat in real time, using the original Standard, Keyboard, and Gamepad scenes and key-paw layers.
-- **It stays out of your way.** Click-through, hover fade, idle hiding, always-on-top, and Movement Mode let the cat fit around your workflow instead of sitting on top of it.
+- **It stays out of your way.** Click-through, hover fade, idle hiding, always-on-top, and Movement Mode let the cat fit naturally around your workflow.
 - **It becomes yours.** Scale it from 10% to 300%, mirror or flip it, import `.inp` and legacy Live2D models, manage your model library, and migrate your previous BongoCat setup.
 - **It stays light on purpose.** Event-driven rendering, adaptive caches, active-scene-only resources, and CPU/RAM/GPU budgets keep background usage under control.
 - **It fits your setup.** Windows, macOS, and Linux; touch-friendly controls; system light/dark themes; and English, 简体中文, 繁體中文, 日本語, and 한국어 interfaces.
@@ -107,7 +107,7 @@ The settings window follows your system light or dark theme and is split into fo
 - Transparent, borderless window with optional always-on-top; click-through is enabled while Movement Mode is off.
 - Movement Mode disables click-through so you can drag the cat with a mouse, pen, or finger; the position is saved automatically.
 - Hover fade with configurable delay and duration; idle hiding wakes instantly on keyboard, mouse, or gamepad activity.
-- Gaze direction maps across the whole display instead of stopping at the cat window.
+- Gaze direction follows the pointer across the whole display.
 - Horizontal and vertical flipping, X/Y pointer inversion, overall opacity, and fade duration controls.
 - Touch-friendly settings controls and enlarged slider hit targets; on Windows, a background Raw Input touch listener follows touches anywhere on the active screen without blocking the app underneath.
 
@@ -117,7 +117,7 @@ The settings window follows your system light or dark theme and is split into fo
 - Import custom `.inp` models, legacy Live2D `.moc3` / `.model3.json` packages, and complete legacy BongoCat ZIP skin packages.
 - Imported models are stored in their own directories, listed in the settings page, and can be switched or deleted. The legacy single-slot `models/custom.inp` layout is still recognized.
 - Importing a legacy model copies `resources/background.png`, `resources/left-keys/*.png`, and `resources/right-keys/*.png` automatically.
-- App, window, and tray icons are rendered from the Inox2D model in a waving pose rather than hand-drawn artwork.
+- App, window, and tray icons are rendered from the Inox2D model in a waving pose.
 
 ### Typing statistics
 
@@ -284,7 +284,7 @@ BongoCat's renderer is built around doing nothing when nothing is happening. Mos
 - Static and masked components are cached by local bounds as 8-bit premultiplied images and released immediately when the model or window size changes.
 - The memory budget directly caps the adaptive cache. The CPU budget affects both cache construction and frame-time targets. The cache is computed continuously after reserving `max(512 MiB, total memory / 8)`, then applying the user's percentage.
 - CPU and GPU budgets scale pixel work by the square root of the lower of the two budgets, since rasterization and composition cost roughly track pixel area. When frame-time EWMA exceeds the allowed budget, render resolution drops further and gradually recovers when headroom returns.
-- GPU budgeting is implemented as cross-platform pixel-throughput control rather than vendor driver utilization APIs, so behavior is consistent on Windows, macOS, and Linux.
+- GPU budgeting uses cross-platform pixel-throughput control, so behavior is consistent on Windows, macOS, and Linux.
 - Cache capacity is split continuously at roughly 2:1 between components and masks. It shrinks immediately under memory pressure and enables the static background layer only when pressure is low and the cache passes its budget-scaled threshold.
 - Small canvases use two render threads by default to reduce scheduling and memory-bandwidth overhead; override with `BONGO_RENDER_THREADS=1..8`.
 - When only the mouse position changes, rendering is capped at 30 FPS. The default frame rate is 30 FPS and remains configurable from 10 to 144 FPS.
