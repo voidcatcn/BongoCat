@@ -14,7 +14,7 @@ path = "src/main.rs"
 anyhow = "1.0"
 blake3 = "1.8"
 auto-launch = "0.6"
-getrandom = "0.2"
+getrandom = "0.4"
 gilrs = "0.11.2"
 glam = "0.29"
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
