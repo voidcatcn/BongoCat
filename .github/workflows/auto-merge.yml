@@ -5,20 +5,19 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
-  actions: write
   checks: read
   contents: write
   pull-requests: write
 
 concurrency:
   group: renovate-automerge-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   automerge:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    if: github.actor == 'renovate[bot]'
+    timeout-minutes: 45
+    if: github.actor == 'renovate[bot]' && github.event.pull_request.base.ref == 'main'
     steps:
       - name: Wait for CI and verify head SHA
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
@@ -28,10 +27,11 @@ jobs:
             const prNumber = context.payload.pull_request.number;
             const expectedSha = context.payload.pull_request.head.sha;
             const currentJob = 'automerge';
-            const requiredChecks = ['test'];
+            const requiredChecks = ['Dependency audit', 'test'];
             const allowed = ['success', 'skipped', 'neutral'];
-            const deadline = Date.now() + 10 * 60 * 1000;
+            const deadline = Date.now() + 35 * 60 * 1000;
             let requiredPassed = false;
+            let missingRequired = [...requiredChecks];
 
             while (Date.now() < deadline) {
               const { data } = await github.rest.checks.listForRef({
@@ -47,20 +47,21 @@ jobs:
                 return;
               }
 
-              requiredPassed = requiredChecks.every(name =>
-                runs.some(c => c.name === name && c.status === 'completed' && c.conclusion === 'success')
+              missingRequired = requiredChecks.filter(name =>
+                !runs.some(c => c.name === name && c.status === 'completed' && c.conclusion === 'success')
               );
+              requiredPassed = missingRequired.length === 0;
               const pending = runs.filter(c => c.status !== 'completed');
               if (requiredPassed && pending.length === 0) break;
 
               console.log(
-                `Waiting for checks: required=${requiredChecks.join(',')}, pending=${pending.map(c => c.name).join(',') || 'none'}`
+                `Waiting for checks: required=${requiredChecks.join(',')}, missing=${missingRequired.join(',') || 'none'}, pending=${pending.map(c => c.name).join(',') || 'none'}`
               );
               await new Promise(r => setTimeout(r, 10000));
             }
 
             if (!requiredPassed) {
-              core.setFailed(`Required checks did not pass: ${requiredChecks.join(', ')}`);
+              core.setFailed(`Required checks did not pass: ${missingRequired.join(', ')}`);
               return;
             }
 
@@ -79,4 +80,3 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          
