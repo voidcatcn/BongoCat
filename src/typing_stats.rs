@@ -2,16 +2,22 @@
 
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(target_os = "windows")]
+use std::time::Instant;
 
 use rdev::Key;
+#[cfg(target_os = "windows")]
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::shared::Shared;
 
 const STATS_SAVE_INTERVAL: Duration = Duration::from_secs(5);
+#[cfg(target_os = "windows")]
 const IME_POLL_INTERVAL: Duration = Duration::from_millis(40);
+#[cfg(target_os = "windows")]
 const IME_ACTIVE_WINDOW_SECONDS: f32 = 3.0;
+#[cfg(target_os = "windows")]
 const UIA_TEXT_SETTLE: Duration = Duration::from_millis(180);
 
 pub fn spawn(shared: Arc<Shared>) {
@@ -110,12 +116,14 @@ fn is_character_key(key: Key) -> bool {
     )
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn count_committed_text(text: &str) -> u64 {
     text.chars()
         .filter(|character| !character.is_whitespace() && !character.is_control())
         .count() as u64
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn count_inserted_text(previous: &str, current: &str) -> u64 {
     if previous == current {
         return 0;
@@ -139,6 +147,7 @@ fn count_inserted_text(previous: &str, current: &str) -> u64 {
         .count() as u64
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn count_composition_text(text: &str) -> u64 {
     if !text.is_ascii() {
         count_committed_text(text)

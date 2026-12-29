@@ -60,18 +60,22 @@ pub fn load_png_file(path: &Path, label: &str) -> Result<RgbaImage> {
 }
 
 pub(crate) fn path_is_unsafe(path: &Path) -> bool {
-    if path.is_absolute()
+    let component_unsafe = path.is_absolute()
         || path
             .components()
-            .any(|component| matches!(component, Component::ParentDir | Component::RootDir))
+            .any(|component| matches!(component, Component::ParentDir | Component::RootDir));
+
+    #[cfg(not(windows))]
     {
-        return true;
+        component_unsafe
     }
+
     #[cfg(windows)]
     {
-        if path
-            .components()
-            .any(|component| matches!(component, Component::Prefix(_)))
+        if component_unsafe
+            || path
+                .components()
+                .any(|component| matches!(component, Component::Prefix(_)))
         {
             return true;
         }
@@ -115,10 +119,6 @@ pub(crate) fn path_is_unsafe(path: &Path) -> bool {
                         | "LPT9"
                 )
         })
-    }
-    #[cfg(not(windows))]
-    {
-        false
     }
 }
 

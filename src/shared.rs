@@ -586,6 +586,7 @@ impl Shared {
         self.wake_pet();
     }
 
+    #[cfg(any(target_os = "windows", test))]
     pub fn set_touch_pointer(&self, x: f32, y: f32) {
         let x = x.clamp(-1.0, 1.0);
         let y = y.clamp(-1.0, 1.0);
@@ -767,6 +768,7 @@ impl Shared {
         }
     }
 
+    #[cfg(target_os = "windows")]
     pub fn quit_app(&self) {
         self.persist_typing_stats();
         self.quit_requested.store(true, Ordering::Release);
