@@ -1,0 +1,82 @@
+name: Automerge Renovate PRs
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  actions: write
+  checks: read
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: renovate-automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  automerge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.actor == 'renovate[bot]'
+    steps:
+      - name: Wait for CI and verify head SHA
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const prNumber = context.payload.pull_request.number;
+            const expectedSha = context.payload.pull_request.head.sha;
+            const currentJob = 'automerge';
+            const requiredChecks = ['test'];
+            const allowed = ['success', 'skipped', 'neutral'];
+            const deadline = Date.now() + 10 * 60 * 1000;
+            let requiredPassed = false;
+
+            while (Date.now() < deadline) {
+              const { data } = await github.rest.checks.listForRef({
+                owner, repo, ref: expectedSha, per_page: 100
+              });
+              const runs = data.check_runs.filter(c => c.name !== currentJob);
+
+              const failed = runs.filter(c =>
+                c.status === 'completed' && !allowed.includes(c.conclusion)
+              );
+              if (failed.length > 0) {
+                core.setFailed(`Failed checks: ${failed.map(c => `${c.name}(${c.conclusion})`).join(', ')}`);
+                return;
+              }
+
+              requiredPassed = requiredChecks.every(name =>
+                runs.some(c => c.name === name && c.status === 'completed' && c.conclusion === 'success')
+              );
+              const pending = runs.filter(c => c.status !== 'completed');
+              if (requiredPassed && pending.length === 0) break;
+
+              console.log(
+                `Waiting for checks: required=${requiredChecks.join(',')}, pending=${pending.map(c => c.name).join(',') || 'none'}`
+              );
+              await new Promise(r => setTimeout(r, 10000));
+            }
+
+            if (!requiredPassed) {
+              core.setFailed(`Required checks did not pass: ${requiredChecks.join(', ')}`);
+              return;
+            }
+
+            const { data: pr } = await github.rest.pulls.get({
+              owner, repo, pull_number: prNumber
+            });
+            if (pr.head.sha !== expectedSha) {
+              core.setFailed(`PR head changed during checks: ${expectedSha} -> ${pr.head.sha}`);
+              return;
+            }
+            core.info(`All required checks passed for ${expectedSha}`);
+
+      - name: Merge PR
+        run: gh pr merge --squash --delete-branch --match-head-commit "$EXPECTED_SHA" "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          
