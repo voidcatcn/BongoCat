@@ -81,13 +81,15 @@ The settings window follows your system light or dark theme and is split into fo
   <sub>Shown in Simplified Chinese. The interface follows your selected language and system appearance.</sub>
 </p>
 
-## What's new in v1.3.0
+## What's new in v1.3.1
 
-- **Action API** — approved local tools can trigger `wave`, `look`, `paw`, `typing`, and `reset` over `http://127.0.0.1:47831`. [Read the full guide →](docs/action-api.md)
-- **Settings refinement** — sharper hierarchy, accessible contrast, tabular numerals, full-width sliders, a 3+2 model selector, a full-width import action, and instant page switches with no ghosting.
-- **Design system** — the interface rules now live in [DESIGN.md](DESIGN.md), with machine-readable tokens and live component snippets in [.impeccable/design.json](.impeccable/design.json).
+- **New Rune runtime** — upgraded to Rune `ef8aafd` with native DX12, Metal, and Vulkan backends, native surface support, and a leaner dependency graph.
+- **Dependency refresh** — adapted to `zip 9`, `windows 0.101`, Rust 1.101.0, and updated `zbus`, closing `RUSTSEC-2026-0724`.
+- **Safer updates** — pull requests now run formatting, strict Clippy, and the full test suite, and Renovate only auto-merges after `Dependency audit` and `test` both pass.
 
-[Read the v1.3.0 release notes →](https://github.com/voidcatcn/BongoCat/releases/tag/v1.3.0)
+The Action API, redesigned settings, and design system from v1.3.0 remain included.
+
+[Read the v1.3.1 release notes →](https://github.com/voidcatcn/BongoCat/releases/tag/v1.3.1)
 
 ## Features
 
@@ -232,7 +234,7 @@ Both the old `LeftTrigger` / `LeftTrigger2` gamepad layer names and the newer `L
 cargo run --bin bongo-cat --release
 ```
 
-The first build fetches and compiles the pinned Rune Git revision, so the initial compile takes longer. Rust 1.98.1 is pinned in `rust-toolchain.toml`.
+The first build fetches and compiles the pinned Rune Git revision, so the initial compile takes longer. Rust 1.101.0 is pinned in `rust-toolchain.toml`.
 
 ## Controls
 
@@ -263,7 +265,7 @@ macOS / Linux: $XDG_CONFIG_HOME/BongoCat/settings.json (or ~/.config/BongoCat/se
 
 ## Stability
 
-- Release CI pins Rust 1.98.1 and requires formatting checks, Clippy, and the full test suite to pass before building.
+- Pull request and main-branch CI pin Rust 1.101.0 and require formatting checks, strict Clippy, and the full test suite to pass; release builds use the same toolchain.
 - Crashes write `crash.log` beside the settings file; files over 1 MiB rotate to `crash.previous.log`.
 - A corrupted `settings.json` is backed up as `settings.json.invalid-<timestamp>` before defaults are loaded, so it is never silently overwritten.
 - Windows UI Automation uses a 1-second connection timeout and a 3-second transaction timeout, so a stalled external app cannot block the typing-statistics thread forever.

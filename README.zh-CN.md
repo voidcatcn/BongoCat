@@ -81,13 +81,15 @@ BongoCat 会真正监听你正在使用的设备，让桌面上多一个会回�
   <sub>界面会根据所选语言与系统外观自动切换。</sub>
 </p>
 
-## v1.3.0 新内容
+## v1.3.1 新内容
 
-- **动作 API** — 通过手动授权的本机工具，可以在 `http://127.0.0.1:47831` 触发 `wave`、`look`、`paw`、`typing` 和 `reset` 动作。[查看完整文档 →](docs/action-api.zh-CN.md)
-- **设置界面精修** — 更清晰的层级、更可靠的可访问性对比度、等宽数字、全宽滑块、3+2 模型选择器、全宽导入按钮，以及无残影的即时页面切换。
-- **设计系统** — 界面规则沉淀在 [DESIGN.md](DESIGN.md)，设计变量与组件片段可在 [.impeccable/design.json](.impeccable/design.json) 查看。
+- **新 Rune 运行时** — 升级到 Rune `ef8aafd`，采用原生 DX12、Metal 与 Vulkan 后端，支持原生 surface，并精简依赖图。
+- **依赖刷新** — 适配 `zip 9`、`windows 0.101`、Rust 1.101.0，并将 `zbus` 升级以消除 `RUSTSEC-2026-0724`。
+- **更稳妥的更新流程** — Pull Request 现在会运行格式检查、严格 Clippy 和全量测试；Renovate 只有在 `Dependency audit` 与 `test` 都通过后才自动合并。
 
-[查看 v1.3.0 发行说明 →](https://github.com/voidcatcn/BongoCat/releases/tag/v1.3.0)
+v1.3.0 的动作 API、设置界面重设计和设计系统均继续保留。
+
+[查看 v1.3.1 发行说明 →](https://github.com/voidcatcn/BongoCat/releases/tag/v1.3.1)
 
 ## 功能
 
@@ -232,7 +234,7 @@ resources/right-keys/*.png
 cargo run --bin bongo-cat --release
 ```
 
-首次构建会拉取并编译固定版本的 Rune Git revision，因此初次编译时间会更长。仓库在 `rust-toolchain.toml` 中固定了 Rust 1.98.1。
+首次构建会拉取并编译固定版本的 Rune Git revision，因此初次编译时间会更长。仓库在 `rust-toolchain.toml` 中固定了 Rust 1.101.0。
 
 ## 操作
 
@@ -263,7 +265,7 @@ macOS / Linux：$XDG_CONFIG_HOME/BongoCat/settings.json（或 ~/.config/BongoCat
 
 ## 稳定性
 
-- Release CI 固定 Rust 1.98.1，并要求通过格式检查、Clippy 和全量测试后才开始构建。
+- Pull Request 与主分支 CI 固定 Rust 1.101.0，并要求通过格式检查、严格 Clippy 和全量测试；发布构建使用相同工具链。
 - 崩溃会在设置目录写入 `crash.log`，超过 1 MiB 后轮换为 `crash.previous.log`。
 - 损坏的 `settings.json` 会先备份为 `settings.json.invalid-<timestamp>`，再加载默认设置，避免静默覆盖。
 - Windows UI Automation 设置 1 秒连接超时和 3 秒事务超时，外部应用卡死时不会无限阻塞打字统计线程。
