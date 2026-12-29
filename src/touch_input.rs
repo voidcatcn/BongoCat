@@ -280,7 +280,7 @@ mod windows_impl {
 
         fn value_cap(&self, page: u16, usage: u16, link: u16) -> Option<&HIDP_VALUE_CAPS> {
             self.value_caps.iter().find(|cap| {
-                if cap.UsagePage != page || cap.IsRange || cap.LinkCollection != link {
+                if cap.UsagePage != page || cap.IsRange != 0 || cap.LinkCollection != link {
                     return false;
                 }
                 unsafe { cap.Anonymous.NotRange.Usage == usage }
@@ -344,7 +344,7 @@ mod windows_impl {
     fn value_range(value_caps: &[HIDP_VALUE_CAPS], usage: u16) -> Option<(i32, i32)> {
         value_caps.iter().find_map(|cap| {
             (cap.UsagePage == GENERIC_DESKTOP_PAGE
-                && !cap.IsRange
+                && cap.IsRange == 0
                 && unsafe { cap.Anonymous.NotRange.Usage == usage }
                 && cap.LogicalMax > cap.LogicalMin)
                 .then_some((cap.LogicalMin, cap.LogicalMax))

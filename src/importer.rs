@@ -162,8 +162,11 @@ fn extract_legacy_zip_model(source: &Path, extraction: &Path) -> Result<PathBuf>
     }
     let names = archive
         .file_names()
-        .map(ToOwned::to_owned)
-        .collect::<Vec<_>>();
+        .map(|name| {
+            name.context("读取 ZIP 文件名失败")
+                .map(|name| name.into_owned())
+        })
+        .collect::<Result<Vec<_>>>()?;
     let manifest_name = select_legacy_zip_manifest(&names)
         .ok_or_else(|| anyhow!("ZIP 中没有找到 Live2D .model3.json 模型"))?;
     let manifest_directory = manifest_name
@@ -176,11 +179,12 @@ fn extract_legacy_zip_model(source: &Path, extraction: &Path) -> Result<PathBuf>
         let mut entry = archive
             .by_index(index)
             .with_context(|| format!("读取 ZIP 条目失败：索引 {index}"))?;
+        let entry_name = entry.name().context("读取 ZIP 条目名称失败")?.into_owned();
         let Some(relative) = entry.enclosed_name() else {
-            bail!("ZIP 包含不安全的文件路径：{}", entry.name());
+            bail!("ZIP 包含不安全的文件路径：{entry_name}");
         };
         if archive_path_is_unsafe(&relative) {
-            bail!("ZIP 包含不安全的文件路径：{}", entry.name());
+            bail!("ZIP 包含不安全的文件路径：{entry_name}");
         }
         let normalized = relative.to_string_lossy().replace('\\', "/");
         let inside_model = normalized == manifest_name
@@ -194,7 +198,7 @@ fn extract_legacy_zip_model(source: &Path, extraction: &Path) -> Result<PathBuf>
         }
         let size = entry.size();
         if size > MAX_ARCHIVE_FILE_BYTES {
-            bail!("ZIP 内单个文件超过大小上限：{}", entry.name());
+            bail!("ZIP 内单个文件超过大小上限：{entry_name}");
         }
         let remaining = MAX_ARCHIVE_BYTES.saturating_sub(total_bytes);
         if remaining == 0 {
@@ -202,12 +206,11 @@ fn extract_legacy_zip_model(source: &Path, extraction: &Path) -> Result<PathBuf>
         }
         let target = extraction.join(&relative);
         if !target.starts_with(extraction) {
-            bail!("ZIP 文件路径越出临时目录：{}", entry.name());
+            bail!("ZIP 文件路径越出临时目录：{entry_name}");
         }
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        let entry_name = entry.name().to_owned();
         let bytes = read_zip_entry_limited(
             &mut entry,
             remaining.min(MAX_ARCHIVE_FILE_BYTES),

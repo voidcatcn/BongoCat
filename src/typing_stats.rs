@@ -258,13 +258,13 @@ impl UiaTextTracker {
                 .ok()
                 .and_then(|pattern| pattern.DocumentRange().ok())
                 .and_then(|range| range.GetText(65_536).ok())
-                .map(|text| text.to_string())
+                .map(|text| text.display().to_string())
                 .or_else(|| {
                     element
                         .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
                         .ok()
                         .and_then(|pattern| pattern.CurrentValue().ok())
-                        .map(|text| text.to_string())
+                        .map(|text| text.display().to_string())
                 })
         }?);
         let now = Instant::now();
