@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::Duration;
 
-use rune::native_surface::{ByteFrame, ColorInfo, Format, Matrix, Transfer};
+use rune::native_surface::{ByteFrame, ColorInfo, Format};
 use rune::tok::{self, motion, radius, type_};
 use rune::{
     Align, CloseResponse, Cursor, Cx, Drag, El, NativeSurface, Phase, PointerEvent, SurfaceFit,
@@ -747,10 +747,7 @@ fn pet_poll(state: &mut PetWindow, now: f64, tx: &mut Tx) -> bool {
                     width,
                     height,
                     format: Format::Bgra,
-                    color: ColorInfo {
-                        matrix: Matrix::Bt709,
-                        transfer: Transfer::Srgb,
-                    },
+                    color: ColorInfo::default(),
                     planes: [pixels, Vec::new()],
                 };
                 match state.surface.push_bytes(frame, state.revision) {
@@ -1312,7 +1309,7 @@ fn settings_nav_item(
         .label(section.nav_label(lang))
         .checked(selected)
         .focusable(true)
-        .on_press_tx(move |state: &mut SettingsWindowState, tx: &mut Tx| {
+        .on_press(move |state: &mut SettingsWindowState, tx: &mut Tx| {
             set_settings_section(state, section);
             tx.instant();
         })
@@ -1467,7 +1464,7 @@ where
         .role("button")
         .label(label)
         .focusable(true)
-        .on_press(move |state| action(state))
+        .on_press(move |state: &mut SettingsWindowState| action(state))
         .child(
             text(label)
                 .font(type_::LABEL)
@@ -2511,7 +2508,7 @@ where
         .role("button")
         .label(label)
         .focusable(true)
-        .on_press_tx(move |state: &mut SettingsWindowState, tx: &mut Tx| action(state, tx))
+        .on_press(move |state: &mut SettingsWindowState, tx: &mut Tx| action(state, tx))
         .child(
             text(label)
                 .font(type_::LABEL)
@@ -2687,7 +2684,7 @@ fn language_choice_button(
         .role("button")
         .label(primary)
         .focusable(true)
-        .on_press_tx(move |state: &mut SettingsWindowState, tx: &mut Tx| {
+        .on_press(move |state: &mut SettingsWindowState, tx: &mut Tx| {
             set_language(state, tx, language)
         })
         .child(
@@ -3076,7 +3073,7 @@ fn action_button(
         .role("button")
         .label(label)
         .focusable(true)
-        .on_press_tx(handler)
+        .on_press(handler)
         .child(
             text(label)
                 .grow(1.0)
@@ -3556,14 +3553,7 @@ pub fn build_windows(
     let mut pet_spec = rune::WindowSpec::new(
         "pet",
         rune::AppSpec {
-            title: "BongoCat",
-            size: (
-                PET_BASE_WIDTH * settings.scale,
-                PET_BASE_HEIGHT * settings.scale,
-            ),
             min_size: Some((PET_BASE_WIDTH * MIN_SCALE, PET_BASE_HEIGHT * MIN_SCALE)),
-            init: pet_panic_init,
-            view: pet_view,
             scenes: &[
                 ("wave", pet_scene_wave),
                 ("hover", pet_scene_hover),
@@ -3571,33 +3561,36 @@ pub fn build_windows(
                 ("keyboard-right", pet_scene_keyboard_right),
                 ("gamepad", pet_scene_gamepad),
             ],
-            fonts: &[],
-            families: ("Inter", "ui-monospace"),
-            setup: None,
             poll: Some(pet_poll),
-            on_key: None,
+            ..rune::AppSpec::new(
+                "BongoCat",
+                (
+                    PET_BASE_WIDTH * settings.scale,
+                    PET_BASE_HEIGHT * settings.scale,
+                ),
+                pet_panic_init,
+                pet_view,
+            )
         },
     )
     .state(pet)
-    .configured_options(
-        rune::WindowOptions {
-            transparent: true,
-            borderless: true,
-            click_through: true,
-            always_on_top: settings.always_on_top,
-            visible: true,
-            position: Some(position),
-            physical_size: None,
-            min_size: Some((PET_BASE_WIDTH * MIN_SCALE, PET_BASE_HEIGHT * MIN_SCALE)),
-            max_size: Some((PET_BASE_WIDTH * MAX_SCALE, PET_BASE_HEIGHT * MAX_SCALE)),
-            resizable: false,
-        }
-        .windows(
-            rune::WindowsWindowOptions::default()
-                .tool_window(true)
-                .no_activate(true)
-                .undecorated_shadow(false),
-        ),
+    .options(
+        rune::WindowOptions::default()
+            .transparent(true)
+            .borderless(true)
+            .click_through(true)
+            .always_on_top(settings.always_on_top)
+            .visible(true)
+            .position(position)
+            .min_size((PET_BASE_WIDTH * MIN_SCALE, PET_BASE_HEIGHT * MIN_SCALE))
+            .max_size((PET_BASE_WIDTH * MAX_SCALE, PET_BASE_HEIGHT * MAX_SCALE))
+            .resizable(false)
+            .windows(|window| {
+                window
+                    .tool_window(true)
+                    .no_activate(true)
+                    .undecorated_shadow(false)
+            }),
     )
     .on_created(move |window| {
         pet_state.attach_pet_window(window.clone());
@@ -3612,30 +3605,27 @@ pub fn build_windows(
     let settings_spec = rune::WindowSpec::new(
         "settings",
         rune::AppSpec {
-            title: tr(
-                settings.language.resolve(),
-                "BongoCat 设置",
-                "BongoCat Settings",
-            ),
-            size: (SETTINGS_WIDTH, SETTINGS_HEIGHT),
             min_size: Some((SETTINGS_WIDTH, SETTINGS_HEIGHT)),
-            init: settings_panic_init,
-            view: settings_view,
-            scenes: &[],
-            fonts: &[],
-            families: ("Inter", "ui-monospace"),
-            setup: None,
             poll: Some(settings_poll),
-            on_key: None,
+            ..rune::AppSpec::new(
+                tr(
+                    settings.language.resolve(),
+                    "BongoCat 设置",
+                    "BongoCat Settings",
+                ),
+                (SETTINGS_WIDTH, SETTINGS_HEIGHT),
+                settings_panic_init,
+                settings_view,
+            )
         },
     )
     .state(settings_window)
-    .options(rune::WindowOptions {
-        resizable: false,
-        min_size: Some((SETTINGS_WIDTH, SETTINGS_HEIGHT)),
-        visible: !start_hidden,
-        ..Default::default()
-    })
+    .options(
+        rune::WindowOptions::default()
+            .resizable(false)
+            .min_size((SETTINGS_WIDTH, SETTINGS_HEIGHT))
+            .visible(!start_hidden),
+    )
     .on_close_request(settings_close_request)
     .on_created(move |window| {
         settings_state.attach_settings_window(window);

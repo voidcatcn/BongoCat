@@ -23,7 +23,7 @@ mint-core = { git = "https://github.com/InsanityLabs/MINT_Moc3_INochi_Translator
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 rayon = "1.10"
 rdev = "0.5.3"
-rune = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975", default-features = false, features = ["accessibility", "dbus", "embedded-fonts", "metal-backend", "segmenter-dictionaries"] }
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "ef8aafd3d218935f9fcfbe1bb697804f3c95f39a", default-features = false, features = ["accessibility", "dbus", "desktop-shell", "dx12-backend", "embedded-fonts", "metal-backend", "native-surface", "segmenter-dictionaries", "x11"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ureq = { version = "2.12", features = ["json"] }
@@ -36,16 +36,6 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
-
-[patch.crates-io]
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
-naga = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
-parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
-winit = { git = "https://github.com/anomalyco/rune.git", rev = "5bcecda428a006524685a634b95136580f771975" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = ["Win32_Devices_HumanInterfaceDevice", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_Accessibility", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging"] }
