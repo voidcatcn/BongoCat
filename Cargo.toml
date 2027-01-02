@@ -23,7 +23,7 @@ mint-core = { git = "https://github.com/InsanityLabs/MINT_Moc3_INochi_Translator
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 rayon = "1.10"
 rdev = "0.5.3"
-rune = { git = "https://github.com/anomalyco/rune.git", rev = "a40f4639a9a35e8148b22043fb8a7967201670ca", default-features = false, features = ["accessibility", "dbus", "desktop-shell", "dx12-backend", "embedded-fonts", "metal-backend", "native-surface", "segmenter-dictionaries", "x11"] }
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "53466eb6c434d60e5f7652070f986e70c6ac40de", default-features = false, features = ["accessibility", "dbus", "desktop-shell", "dx12-backend", "embedded-fonts", "metal-backend", "native-surface", "segmenter-dictionaries", "x11"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ureq = { version = "2.12", features = ["json"] }
